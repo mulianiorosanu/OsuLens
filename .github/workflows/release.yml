@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binary
+        run: cargo build --release -p ms-app
+      - name: Package Windows assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/pkg | Out-Null
+          Copy-Item target/release/danlens.exe dist/DanLens.exe -Force
+          Copy-Item target/release/danlens.exe dist/pkg/DanLens.exe -Force
+          if (Test-Path tools/bin/msd.exe) {
+            Copy-Item tools/bin/msd.exe dist/pkg/msd.exe -Force
+          }
+          Copy-Item LICENSE, NOTICE, README.md dist/pkg/ -Force
+          Compress-Archive -Path dist/pkg/* -DestinationPath dist/DanLens-windows-x86_64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-assets
+          path: |
+            dist/DanLens.exe
+            dist/DanLens-windows-x86_64.zip
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libwayland-dev libxkbcommon-dev libgl1-mesa-dev libfontconfig1-dev \
+            libssl-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binary
+        run: cargo build --release -p ms-app
+      - name: Package Linux assets
+        run: |
+          mkdir -p dist/pkg
+          cp target/release/danlens dist/danlens-linux-x86_64
+          chmod +x dist/danlens-linux-x86_64
+          cp dist/danlens-linux-x86_64 dist/pkg/danlens-linux-x86_64
+          cp LICENSE NOTICE README.md dist/pkg/
+          tar -czf dist/DanLens-linux-x86_64.tar.gz -C dist/pkg .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-assets
+          path: |
+            dist/danlens-linux-x86_64
+            dist/DanLens-linux-x86_64.tar.gz
+
+  release:
+    needs: [build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            Download **DanLens.exe** / **DanLens-windows-x86_64.zip** (Windows, includes `msd.exe`) or **danlens-linux-x86_64** / **DanLens-linux-x86_64.tar.gz** (Linux).
+          files: |
+            artifacts/DanLens.exe
+            artifacts/DanLens-windows-x86_64.zip
+            artifacts/danlens-linux-x86_64
+            artifacts/DanLens-linux-x86_64.tar.gz

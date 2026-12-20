@@ -1,0 +1,8 @@
+Usecase: ingame, obs-overlay
+Name: DanLens
+Version: 1
+Author: robby250
+CompatibleWith: tosu
+Resolution: 420 x 250
+authorLinks: https://github.com/__UPSTREAM_DANLENS_REPO__
+Notes: The selected map and your current pick from DanLens, with predicted accuracy. DanLens must be running.

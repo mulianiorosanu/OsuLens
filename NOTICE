@@ -1,0 +1,46 @@
+ManiaScope
+==========
+
+ManiaScope and its difficulty model (crates/ms-calc and the rest) are original work,
+MIT-licensed — see LICENSE. No third-party calculator code is included or ported.
+
+Ideas (not code) that informed the model: per-hand finger-state analysis and LN
+layering (Quaver.API, MPL-2.0), per-column strain and fixed-time section aggregation
+(osu!, MIT), hand-specific demand and stamina adjustment (Etterna MinaCalc).
+
+The separate offline replay diagnostic (`calib replay_review`) follows osu!lazer's
+judgement-window, note-lock, hold-release and replay-bitmask semantics, informed
+by ppy/osu commit f5f9e91be6ca6097caa3aa6473f24abd02ccb670 (MIT):
+https://github.com/ppy/osu/tree/f5f9e91be6ca6097caa3aa6473f24abd02ccb670/osu.Game.Rulesets.Mania
+Those upstream portions are Copyright (c) ppy Pty Ltd <contact@ppy.sh>; the MIT
+permission and warranty terms in LICENSE apply. No upstream calculator or full
+gameplay engine is bundled. Reconstruction discrepancies are reported explicitly.
+
+Automatic rate tracking talks to tosu (https://github.com/tosuapp/tosu, LGPL-3.0)
+over its local HTTP API. tosu is a separate program, downloaded by ManiaScope from its
+official releases and not distributed with ManiaScope.
+
+Keymode converts use code from Torosu (https://github.com/Manolo-dl/Torosu, commit
+d4d97c9, MIT), changed for speed: crates/ms-convert, license in
+crates/ms-convert/LICENSE-Torosu.
+
+osu! and osu!lazer are trademarks of their respective owners; ManiaScope is an
+unaffiliated, third-party tool.
+
+Nunito (crates/ms-app/assets), SIL Open Font License 1.1: see crates/ms-app/assets/LICENSE-Nunito.
+
+The mod icons (crates/ms-app/assets/mods) are from ppy/osu-resources (https://github.com/ppy/osu-resources),
+Copyright (c) ppy Pty Ltd, resized, under CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/): they
+are not covered by ManiaScope's MIT license and may not be used commercially.
+DejaVu Sans icon subset (crates/ms-app/assets/Icons.ttf): see crates/ms-app/assets/LICENSE-DejaVu.
+
+DanLens Additions
+-----------------
+
+DanLens ports 4K dan estimation algorithms, calibration configs (`calib/dan4k/`),
+dan badge images (`crates/ms-app/assets/dans/`), and the optional MinaCalc binary
+(`tools/bin/msd.exe`) from Dan-Overlay:
+https://github.com/acarranzao1a-png/Dan-Overlay
+
+Official osu!mania star ratings on the title card are calculated with `rosu-pp`.
+
