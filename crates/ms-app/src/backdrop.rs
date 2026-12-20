@@ -282,6 +282,58 @@ pub struct Backdrop {
     since: f64,
 }
 
+/// Extract `BeatmapSetID:` from a `.osu` file's text when present and positive.
+fn beatmap_set_id(chart: &str) -> Option<i64> {
+    chart
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("BeatmapSetID:"))
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|&id| id > 0)
+}
+
+/// Fallback for freshly downloaded maps not yet written into `osu!.db`:
+/// locates the beatmap folder in `osu!stable\Songs` by `BeatmapSetID:` prefix,
+/// or by a specific background filename when `set_id` is absent.
+fn find_in_stable_songs(set_id: Option<i64>, named_bg: Option<&str>) -> Option<PathBuf> {
+    let songs = paths::stable_data().join("Songs");
+    let entries = std::fs::read_dir(paths::long_path(&songs)).ok()?;
+    let prefix = set_id.map(|id| format!("{id} "));
+    let prefix_exact = set_id.map(|id| id.to_string());
+    let mut name_hit = None;
+
+    for entry in entries.filter_map(Result::ok) {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let folder = entry.file_name().to_string_lossy().into_owned();
+        let id_match = prefix.as_deref().is_some_and(|p| folder.starts_with(p))
+            || prefix_exact.as_deref().is_some_and(|p| folder == p);
+        if id_match {
+            if let Some(bg) = named_bg {
+                if let Some(p) = resolve_beside(&dir, bg) {
+                    return Some(p);
+                }
+            }
+            if let Some(p) = fallback_image_in_dir(&dir) {
+                return Some(p);
+            }
+        }
+        if name_hit.is_none() {
+            if let Some(bg) = named_bg {
+                let lower = bg.to_ascii_lowercase();
+                let generic = matches!(lower.as_str(), "bg.jpg" | "bg.jpeg" | "bg.png" | "background.jpg" | "background.jpeg" | "background.png");
+                if !generic {
+                    if let Some(p) = resolve_beside(&dir, bg) {
+                        name_hit = Some(p);
+                    }
+                }
+            }
+        }
+    }
+    name_hit
+}
+
 impl Backdrop {
     pub fn new(mail: Mail) -> Self {
         let (tx, rx) = channel::<(PathBuf, Option<String>)>();
@@ -304,9 +356,18 @@ impl Backdrop {
                         }
                     }
                 }
-                // 3) Also try find_pick with (sha, md5) as a final safeguard
+                // 3) Also try find_pick with (sha, md5)
                 if found.is_none() {
                     found = find_pick(sha, md5.as_deref(), &mut index, &mut stable);
+                }
+                // 4) Fallback for freshly downloaded web maps not yet flushed into osu!.db
+                if found.is_none() {
+                    let raw = std::fs::read(&chart).or_else(|_| std::fs::read(paths::long_path(&chart))).ok();
+                    if let Some(text) = raw.as_deref().map(String::from_utf8_lossy) {
+                        let set_id = beatmap_set_id(&text);
+                        let bg = named(&text);
+                        found = find_in_stable_songs(set_id, bg.as_deref());
+                    }
                 }
                 let images = found
                     .as_ref()
