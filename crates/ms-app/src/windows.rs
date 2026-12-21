@@ -593,6 +593,56 @@ impl App {
                     }
                 });
         });
+        theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::CollapsingHeader::new("Dan course PBs")
+                .id_salt("dan_course_pbs")
+                .default_open(false)
+                .show(ui, |ui| {
+                    let mut best: std::collections::BTreeMap<(&'static str, &'static str), (f64, u32)> = std::collections::BTreeMap::new();
+                    if let Ok(mut stmt) = self.db.prepare("SELECT sha256, acc, rate FROM scores WHERE sha256 IS NOT NULL AND acc IS NOT NULL") {
+                        if let Ok(rows) = stmt.query_map([], |r| {
+                            Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, Option<f64>>(2)?))
+                        }) {
+                            for row in rows.flatten() {
+                                let (sha, acc, rate) = row;
+                                if rate.is_some_and(|r| (r - 1.0).abs() > 0.01) {
+                                    continue;
+                                }
+                                if let Some(pair) = ms_rec::dans::course(&sha) {
+                                    let entry = best.entry(pair).or_insert((0.0, 0));
+                                    if acc > entry.0 {
+                                        entry.0 = acc;
+                                    }
+                                    entry.1 += 1;
+                                }
+                            }
+                        }
+                    }
+                    if best.is_empty() {
+                        theme::dim_small(ui, "No 1.0× dan course plays found in your local score history yet.");
+                    } else {
+                        for ((series, tier), (pb_acc, plays)) in best {
+                            let target = ms_rec::dans::pass(series, tier).map(|p| p.0);
+                            let passed = target.is_some_and(|t| pb_acc >= t);
+                            let tag = if passed { "PASS" } else { "PB" };
+                            let col = if passed {
+                                egui::Color32::from_rgb(0x57, 0xc2, 0x6e)
+                            } else {
+                                egui::Color32::from_rgb(0xf6, 0xc4, 0x53)
+                            };
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(tag).color(col).strong().small());
+                                ui.label(RichText::new(format!("{series} · {tier}")).small());
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let tgt = target.map_or(String::new(), |t| format!(" / {:.1}%", t * 100.0));
+                                    theme::dim_small(ui, format!("{:.2}%{tgt} · {plays}×", pb_acc * 100.0));
+                                });
+                            });
+                        }
+                    }
+                });
+        });
         if self.debug && theme::button(ui, "Play & prediction history…").clicked() {
             self.open.history = true;
             self.q.put(Task::History(false));
