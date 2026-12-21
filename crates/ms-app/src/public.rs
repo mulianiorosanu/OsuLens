@@ -8,10 +8,20 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-fn release_url() -> String {
-    let repo = std::env::var("DANLENS_RELEASE_REPO").unwrap_or_else(|_| "__UPSTREAM_DANLENS_REPO__".into());
-    // This version's own release: `latest` made every release carry each older calculator's pack (user 2026-11-06).
-    std::env::var("DANLENS_RELEASE_URL").unwrap_or_else(|_| format!("https://github.com/{repo}/releases/download/v{}", env!("CARGO_PKG_VERSION")))
+const DEFAULT_RELEASE_REPO: &str = "mulianiorosanu/DanLens";
+const UPSTREAM_FALLBACK_REPO: &str = "robby250/maniascope";
+
+fn release_urls() -> Vec<String> {
+    if let Ok(url) = std::env::var("DANLENS_RELEASE_URL") {
+        return vec![url];
+    }
+    let version = env!("CARGO_PKG_VERSION");
+    let repo = std::env::var("DANLENS_RELEASE_REPO").unwrap_or_else(|_| DEFAULT_RELEASE_REPO.into());
+    let mut urls = vec![format!("https://github.com/{repo}/releases/download/v{version}")];
+    if repo != UPSTREAM_FALLBACK_REPO {
+        urls.push(format!("https://github.com/{UPSTREAM_FALLBACK_REPO}/releases/download/v{version}"));
+    }
+    urls
 }
 
 fn candidates(dir: &Path) -> [PathBuf; 2] {
@@ -44,8 +54,19 @@ fn local() -> Option<Result<Public, String>> {
 }
 
 fn fetch(h: &Hooks) -> Result<Public, String> {
-    let url = format!("{}/public-{CALC_ID}.msp", release_url());
-    let response = ureq::get(&url).set("User-Agent", "danlens").timeout(std::time::Duration::from_secs(600)).call().map_err(|e| e.to_string())?;
+    let mut last_err = String::new();
+    let mut response = None;
+    for base in release_urls() {
+        let url = format!("{base}/public-{CALC_ID}.msp");
+        match ureq::get(&url).set("User-Agent", "danlens").timeout(std::time::Duration::from_secs(600)).call() {
+            Ok(resp) => {
+                response = Some(resp);
+                break;
+            }
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    let response = response.ok_or(last_err)?;
     let total: usize = response.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
     let dir = rolling().join("release").join("calculators").join(CALC_ID);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
