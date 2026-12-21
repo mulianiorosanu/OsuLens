@@ -429,11 +429,11 @@ impl Ui {
                "skills_focus": self.skills_focus, "skills_mix": mix_json(&self.skills_mix), "playlist": self.playlist,
                "playlists": self.playlists.iter().map(|(n, p)| json!({"name": n, "preset": p})).collect::<Vec<_>>(), "tab_strip": self.strip,
                "display": {"title": d.title, "version": d.version, "info": d.info, "o2jam": d.o2jam, "dan_estimates": d.dan_estimates,
-                   "dan": {"compact": d.dan.compact, "reform_isor": d.dan.reform_isor, "reform_legacy": d.dan.reform_legacy, "reform_minacalc": d.dan.reform_minacalc, "celestial_isor": d.dan.celestial_isor, "celestial_legacy": d.dan.celestial_legacy, "signicial": d.dan.signicial, "shoegazer": d.dan.shoegazer, "ln_course": d.dan.ln_course, "playlists": d.dan.playlists},
                    "prediction": d.prediction, "rating": d.rating, "nps": d.nps, "timeline": d.timeline, "status": d.status, "skills": d.skills}, "details": self.details,
                "w": self.win.0, "h": self.win.1, "recs_w": self.recs_win.0, "recs_h": self.recs_win.1,
                "recs_pos": self.recs_pos.map(|p| [p.0, p.1]), "pos": self.win_pos.map(|p| [p.0, p.1]), "recs_open": self.recs_open,
                "stats_keys": self.stats_keys.map_or(json!("all"), |k| json!(k)), "stats_expanded": self.expanded.iter().map(|(k, g)| format!("{k}:{g}")).collect::<Vec<_>>(), "chart_hints": self.chart_hints});
+        v["display"]["dan"] = json!({"compact": d.dan.compact, "reform_isor": d.dan.reform_isor, "reform_legacy": d.dan.reform_legacy, "reform_minacalc": d.dan.reform_minacalc, "celestial_isor": d.dan.celestial_isor, "celestial_legacy": d.dan.celestial_legacy, "signicial": d.dan.signicial, "shoegazer": d.dan.shoegazer, "ln_course": d.dan.ln_course, "playlists": d.dan.playlists});
         v["by_count"] = json!(self.by_count); // past json!'s recursion limit
         v["skill_by_count"] = json!(self.skill_by_count);
         v["skill_on_top"] = json!(self.skill_on_top);
