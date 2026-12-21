@@ -597,6 +597,12 @@ impl App {
                 None => "Rate".to_string(),
             };
             let mut next_rate: Option<Option<f64>> = None;
+            let cur_dp_rate = self.analysis().and_then(|a| {
+                a.dan_report
+                    .as_ref()
+                    .and_then(|r| r.reform_isor.as_ref().or(r.reform_legacy.as_ref()))
+                    .map(|e| (e.dp, a.rate))
+            });
             egui::ComboBox::from_id_salt("rate_preview")
                 .selected_text(RichText::new(&rate_label).color(if self.preview_rate.is_some() { ACCENT } else { TEXT }))
                 .width(px(62.))
@@ -609,6 +615,32 @@ impl App {
                         let active = self.preview_rate.is_some_and(|p| (p - r).abs() < 1e-4);
                         if ui.selectable_label(active, format!("{r:.2}x")).clicked() {
                             next_rate = Some(Some(r));
+                        }
+                    }
+                    if let Some((cur_dp, cur_rate)) = cur_dp_rate {
+                        ui.separator();
+                        theme::dim_small(ui, "Target Reform Dan");
+                        // Approximate DP-per-log-rate slope (~13.5 DP per e-fold of rate).
+                        let cur_idx = ((cur_dp as isize) - 1).clamp(0, (ms_dan::estimators::DAN_ORDER.len() - 1) as isize);
+                        for delta in -3isize..=3isize {
+                            if delta == 0 {
+                                continue;
+                            }
+                            let tidx = cur_idx + delta;
+                            if tidx < 0 || tidx >= ms_dan::estimators::DAN_ORDER.len() as isize {
+                                continue;
+                            }
+                            let target_dp = (tidx as f64) + 1.5; // middle of target tier
+                            let est_rate = (cur_rate * ((target_dp - cur_dp) / 13.5).exp()).clamp(0.50, 2.00);
+                            let snapped = ((est_rate * 20.0).round() / 20.0).clamp(0.50, 2.00);
+                            let name = ms_dan::estimators::DAN_ORDER[tidx as usize];
+                            if ui
+                                .button(format!("{name}  →  ~{snapped:.2}x"))
+                                .on_hover_text(format!("Estimated rate to land near {name} (mid). Clicking previews {snapped:.2}x so the full estimators verify it."))
+                                .clicked()
+                            {
+                                next_rate = Some(Some(snapped));
+                            }
                         }
                     }
                 })
