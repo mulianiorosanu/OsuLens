@@ -70,6 +70,7 @@ pub struct Analysis {
     pub course: Option<(&'static str, &'static str)>, // a tier's newest dan course at 1.0× without mods: (series, tier) (`dans::course`)
     pub osu_stars: Option<f64>, // official osu!mania star rating (via rosu-pp)
     pub dan_report: Option<ms_dan::DanReport>, // Dan-Overlay 4K estimates (Reform ISOR/Legacy/MinaCalc, Celestial, Signicial, Shoegazer, LN Course)
+    pub dan_7k: Option<ms_dan::Dan7kEstimate>, // 7K Sunny SR estimate (sr_means_7k.json)
 }
 
 /// recdata.raw_nps: chord-inclusive heads over first-to-last head seconds.
@@ -183,6 +184,7 @@ pub fn analyse(path: &Path, rate: f64, mods: &str, prm: &Params) -> Result<Analy
         } else {
             None
         },
+        dan_7k: if keys == 7 { ms_dan::analyze_7k(&chart, rate) } else { None },
     })
 }
 

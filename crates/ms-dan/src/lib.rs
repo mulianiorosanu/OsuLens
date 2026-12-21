@@ -17,8 +17,8 @@ pub mod strain;
 pub mod sunny_sr;
 
 pub use estimators::{
-    CelestialEstimate, LnCourseEstimate, MinaCalcRoleEstimate, ReformEstimate, RoleDan,
-    ShoegazerEstimate, SignicialEstimate,
+    CelestialEstimate, Dan7kEstimate, LnCourseEstimate, MinaCalcRoleEstimate, ReformEstimate,
+    RoleDan, ShoegazerEstimate, SignicialEstimate,
 };
 pub use minacalc::MsdScores;
 
@@ -222,6 +222,15 @@ pub struct DanReport {
     pub ln_course: Option<LnCourseEstimate>,
     pub recognized_skillsets: Vec<&'static str>,
     pub engine_notes: Vec<String>,
+}
+
+/// Analyze a 7K `Chart` at playback `rate` using Sunny SR and `calib/dan4k/sr_means_7k.json`.
+pub fn analyze_7k(chart: &Chart, rate: f64) -> Option<Dan7kEstimate> {
+    if chart.keys != 7 || chart.t.len() < 2 {
+        return None;
+    }
+    let sunny = sunny_sr::calculate(chart, rate)?;
+    estimators::estimate_7k(sunny.sr)
 }
 
 /// Analyze a 4K `Chart` at playback `rate` and compute ALL Dan-Overlay 4K estimates.

@@ -1526,3 +1526,84 @@ pub fn estimate_ln_course(sr: f64, ln_family: &str, features: &Features, msd: Op
         beyond,
     })
 }
+
+// ── 8. 7K Dan Estimator (`sr_means_7k.json`) ─────────────────────────────────
+
+static SR_MEANS_7K_JSON: &str = include_str!("../../../calib/dan4k/sr_means_7k.json");
+
+pub const DAN_7K_ORDER: [&str; 15] = [
+    "0th", "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th",
+    "Gamma", "Azimuth", "Zenith", "Stellium",
+];
+
+#[derive(Clone, Debug)]
+pub struct Dan7kEstimate {
+    pub sunny_sr: f64,
+    pub dp: f64,
+    pub tier: String,
+    pub label: String,
+    pub sublevel: String,
+    pub beyond: bool,
+}
+
+fn sr_means_7k() -> &'static Vec<f64> {
+    static TABLE: OnceLock<Vec<f64>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let v: Value = serde_json::from_str(SR_MEANS_7K_JSON).unwrap_or(Value::Null);
+        let gen = v.get("general").and_then(Value::as_object);
+        DAN_7K_ORDER
+            .iter()
+            .map(|&tier| {
+                gen.and_then(|g| g.get(tier))
+                    .and_then(|o| o.get("mean").or_else(|| o.get("median")))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+            })
+            .collect()
+    })
+}
+
+/// Estimate a 7K chart's position on the 15-tier 7K ladder (0th–10th, Gamma, Azimuth, Zenith, Stellium)
+/// using `calib/dan4k/sr_means_7k.json` and linear interpolation between adjacent tier means.
+pub fn estimate_7k(sunny_sr: f64) -> Option<Dan7kEstimate> {
+    let means = sr_means_7k();
+    if means.len() < 2 || !sunny_sr.is_finite() || sunny_sr <= 0.0 {
+        return None;
+    }
+    let last = means.len() - 1;
+    let raw_idx = if sunny_sr <= means[0] {
+        let slope = (means[1] - means[0]).max(0.1);
+        ((sunny_sr - means[0]) / slope).max(-0.5)
+    } else if sunny_sr >= means[last] {
+        let slope = (means[last] - means[last - 1]).max(0.1);
+        last as f64 + ((sunny_sr - means[last]) / slope).min(0.99)
+    } else {
+        let mut pos = 0.0;
+        for i in 0..last {
+            if sunny_sr >= means[i] && sunny_sr <= means[i + 1] {
+                let span = (means[i + 1] - means[i]).max(1e-6);
+                pos = i as f64 + (sunny_sr - means[i]) / span;
+                break;
+            }
+        }
+        pos
+    };
+    let beyond = sunny_sr > means[last] + 0.05;
+    let idx = (raw_idx.floor() as isize).clamp(0, last as isize) as usize;
+    let frac = (raw_idx - idx as f64).clamp(0.0, 1.0);
+    let tier = DAN_7K_ORDER[idx];
+    let label = if tier.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        format!("{tier} Dan")
+    } else {
+        tier.to_string()
+    };
+    let sublevel = sublevel_strict(frac).to_string();
+    Some(Dan7kEstimate {
+        sunny_sr: (sunny_sr * 100.0).round() / 100.0,
+        dp: ((raw_idx + 1.0).max(0.0) * 100.0).round() / 100.0,
+        tier: tier.to_string(),
+        label,
+        sublevel,
+        beyond,
+    })
+}

@@ -611,7 +611,7 @@ impl App {
         let d = self.s.display.clone();
         let foot = if d.status { px(22.) } else { 0. };
         let rows = analysis.as_ref().map_or(0, |a| shown_bars(a).count()) as f32;
-        let show_dan = d.dan_estimates && analysis.as_ref().is_some_and(|a| a.dan_report.is_some());
+        let show_dan = d.dan_estimates && analysis.as_ref().is_some_and(|a| a.dan_report.is_some() || a.dan_7k.is_some());
         let dan_base = if self.dan_card_h > 0. { self.dan_card_h } else { DAN_CARD_H };
         let dan_height = if show_dan { px(dan_base) + px(CARD_GAP) } else { 0. };
         let detail_height = if self.s.details { rows * px(BAR_ROW) + px(CARD_PAD) + px(CARD_GAP) } else { 0. };
@@ -663,6 +663,17 @@ impl App {
                 if let Some(report) = &a.dan_report {
                     let report = report.clone();
                     let resp = theme::card(ui, |ui| self.dan_panel(ui, &report));
+                    let s = theme::scale();
+                    if s > 0. {
+                        let measured = resp.response.rect.height() / s;
+                        if measured > 10. && (measured - self.dan_card_h).abs() > 1. {
+                            self.dan_card_h = measured;
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                } else if let Some(d7) = &a.dan_7k {
+                    let d7 = d7.clone();
+                    let resp = theme::card(ui, |ui| self.dan_7k_panel(ui, &d7));
                     let s = theme::scale();
                     if s > 0. {
                         let measured = resp.response.rect.height() / s;
@@ -737,6 +748,35 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(&foot).color(DIM).text_style(TextStyle::Small)).truncate()).on_hover_text(foot);
             });
         });
+    }
+
+    /// Compact card displaying the 7K Sunny SR dan estimate (`sr_means_7k.json`).
+    fn dan_7k_panel(&mut self, ui: &mut Ui, e: &ms_dan::Dan7kEstimate) {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = px(3.);
+        let tint = Color32::from_rgb(0x4f, 0xd1, 0xc5);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = px(6.);
+            ui.label(RichText::new("7K Dan Estimate").strong().color(ACCENT));
+            ui.label(RichText::new(format!("SR {:.2} · {}", e.sunny_sr, e.sublevel)).color(DIM).text_style(TextStyle::Small))
+                .on_hover_text("Estimated from Sunny SR calibrated against calib/dan4k/sr_means_7k.json.");
+        });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = px(6.);
+            crate::dan_icons::badge_with_mark(ui, None, &e.tier, sublevel_mark(&e.sublevel), tint, px(24.));
+            ui.label(RichText::new(format!("{}{} · {}", e.label, if e.beyond { "+" } else { "" }, e.sublevel)).strong().color(TEXT));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(format!("Tier {:.2}", e.dp)).color(DIM).text_style(TextStyle::Small));
+            });
+        });
+        let frac = (e.dp - e.dp.floor()).clamp(0.0, 1.0) as f32;
+        let (bar_rect, bar_resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), px(4.)), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(bar_rect, px(2.), theme::BUTTON);
+        let mut fill = bar_rect;
+        fill.set_width((bar_rect.width() * frac).max(px(2.)));
+        p.rect_filled(fill, px(2.), tint.gamma_multiply(0.85));
+        bar_resp.on_hover_text(format!("7K ladder position {:.2} ({:.0}% through {})", e.dp, frac * 100., e.label));
     }
 
     /// Card displaying selected Dan-Overlay 4K dan estimates for the selected map
