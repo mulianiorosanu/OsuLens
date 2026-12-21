@@ -482,6 +482,32 @@ impl App {
                 let sigma = v.z.map_or(String::new(), |z| format!("\n{z:+.1}σ from the prediction{}", v.expected.map_or(String::new(), |e| format!(" (~{:.2}%)", 100. * e))));
                 let mut lines = fmt::result_lines(&v);
                 let mut tip = format!("{}\n{}{sigma}", v.title, v.text);
+                if let Some(st) = v.stats {
+                    let total: i64 = st.iter().sum();
+                    if total > 0 {
+                        let ma = if st[1] > 0 {
+                            format!("{:.1}:1", st[0] as f64 / st[1] as f64)
+                        } else if st[0] > 0 {
+                            "∞".to_string()
+                        } else {
+                            "—".to_string()
+                        };
+                        let miss = st[5];
+                        let ma_chip = if miss > 0 {
+                            format!("MA {ma} · {miss} miss")
+                        } else {
+                            format!("MA {ma} · FC")
+                        };
+                        if let Some(last_line) = lines.last_mut() {
+                            last_line.push(fmt::plain(" · "));
+                            last_line.push(fmt::small(ma_chip));
+                        }
+                        tip.push_str(&format!(
+                            "\nMA ratio (300g/300): {ma}\nJudgements: {} / {} / {} / {} / {} / {}",
+                            st[0], st[1], st[2], st[3], st[4], st[5]
+                        ));
+                    }
+                }
                 let mut result_dan = None;
                 if let Some(base) = self.analysis().and_then(|a| a.dan_report.as_ref()).and_then(|r| r.reform_isor.as_ref().or(r.reform_legacy.as_ref())) {
                     let (acc_label, short, eff_dp) = ms_dan::reform_for_acc(base.dp, v.acc);

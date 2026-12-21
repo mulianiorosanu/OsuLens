@@ -359,7 +359,7 @@ fn next_uses_the_finished_list_and_a_hover_only_defers_painting() {
 }
 
 fn verdict(targets: &[&str]) -> Box<Verdict> {
-    Box::new(Verdict { title: "t".into(), text: "x".into(), acc: 0.95, expected: None, z: None, rate: None, when: None, news: Vec::new(), targets: targets.iter().map(|m| m.to_string()).collect() })
+    Box::new(Verdict { title: "t".into(), text: "x".into(), acc: 0.95, expected: None, z: None, rate: None, when: None, news: Vec::new(), targets: targets.iter().map(|m| m.to_string()).collect(), stats: None })
 }
 
 #[test]

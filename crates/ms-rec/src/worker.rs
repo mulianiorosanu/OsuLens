@@ -178,6 +178,7 @@ pub struct Verdict {
     pub when: Option<f64>,
     pub news: Vec<String>,
     pub targets: Vec<String>,
+    pub stats: Option<Stats>, // [300g, 300, 200, 100, 50, miss]
 }
 
 /// Which job a status belongs to. Each counted job holds its own line and bar in the windows: on one shared slot the library's
@@ -2102,7 +2103,7 @@ impl Worker {
             }
             out.extend(news.iter().cloned());
         }
-        Ok(Verdict { title: title.to_string(), text: out.join(" · "), acc: shown, expected, z, rate: info["rate"].as_f64(), when: Some(now()), news, targets: Vec::new() })
+        Ok(Verdict { title: title.to_string(), text: out.join(" · "), acc: shown, expected, z, rate: info["rate"].as_f64(), when: Some(now()), news, targets: Vec::new(), stats: Some(st) })
     }
 
     fn card(&mut self) {
@@ -2689,7 +2690,7 @@ impl Worker {
             let rows = play_history(&self.db, 1, false, None)?;
             if let Some(p) = rows.first() {
                 (self.h.emit)(Out::Result(Box::new(Verdict { title: p.title.clone(), text: history_text(&rows, &self.shown), acc: self.shown.play(&p.stats, p.actual), expected: p.expected.map(|e| self.shown.acc(e)), z: p.z, rate: p.rate,
-                                                             when: p.played.as_deref().and_then(timestamp), news: Vec::new(), targets: Vec::new() })));
+                                                             when: p.played.as_deref().and_then(timestamp), news: Vec::new(), targets: Vec::new(), stats: Some(p.stats) })));
             }
         }
         if r.new != 0 && self.rec.is_some() {
