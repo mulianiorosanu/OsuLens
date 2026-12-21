@@ -157,6 +157,10 @@ pub struct App {
     pub dan_card_h: f32, // last measured unscaled height of the 4K Dan Estimates card
     pub preview_rate: Option<f64>, // optional rate override for scouting dans without changing osu! mods
     pub dan_filter: Option<(usize, usize)>, // optional Reform 4K tier range filter (0..=19 into DAN_ORDER) for playlist view
+    pub session_started: Instant,
+    pub session_plays: u32,
+    pub session_best_ma: Option<f64>,
+    pub session_best_reform: Option<(String, f64)>,
     pub clipboard: Option<arboard::Clipboard>,
     pub flash: Option<(String, Instant)>, // a short footer note ("Copied") and when it goes
     profile_asked: bool, // the Stats pages are built once in the background for the main window's "you" comparisons
@@ -203,7 +207,7 @@ impl App {
             obs: Obs { note: "starting…".into(), ..Obs::default() }, shown: None, pending: None, generation: 0, requested: None, live: None, card: None, card_note: None,
             views: MODES.into_iter().map(|m| (m, view())).collect(), stats: None, cleanup: Default::default(), stats_open: false, stats_wait: None, chips_open: HashSet::new(), revision: 0, selection_id: 0,
             units, result: None, result_dan: None, status_text: String::new(), delivery: None, jobs: Vec::new(), blocker: None, foot: String::new(), recs_opened: None, open: Open::default(), save_at: None, page: None, tracking, debug,
-            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., preview_rate: None, dan_filter: None, clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
+            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., preview_rate: None, dan_filter: None, session_started: Instant::now(), session_plays: 0, session_best_ma: None, session_best_reform: None, clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
         };
         app.auto_keys(true);
         if !debug && asks_profile(&app.db) {
@@ -486,6 +490,12 @@ impl App {
                 if let Some(st) = v.stats {
                     let total: i64 = st.iter().sum();
                     if total > 0 {
+                        let ma_val = if st[1] > 0 { Some(st[0] as f64 / st[1] as f64) } else if st[0] > 0 { Some(f64::INFINITY) } else { None };
+                        if let Some(m) = ma_val {
+                            if self.session_best_ma.is_none_or(|b| m > b) {
+                                self.session_best_ma = Some(m);
+                            }
+                        }
                         let ma = if st[1] > 0 {
                             format!("{:.1}:1", st[0] as f64 / st[1] as f64)
                         } else if st[0] > 0 {
@@ -507,8 +517,9 @@ impl App {
                     }
                 }
                 let mut result_dan = None;
-                if let Some(base) = self.analysis().and_then(|a| a.dan_report.as_ref()).and_then(|r| r.reform_isor.as_ref().or(r.reform_legacy.as_ref())) {
-                    let (acc_label, short, eff_dp) = ms_dan::reform_for_acc(base.dp, v.acc);
+                let base_info = self.analysis().and_then(|a| a.dan_report.as_ref()).and_then(|r| r.reform_isor.as_ref().or(r.reform_legacy.as_ref())).map(|e| (e.dp, e.label.clone()));
+                if let Some((base_dp, base_label)) = base_info {
+                    let (acc_label, short, eff_dp) = ms_dan::reform_for_acc(base_dp, v.acc);
                     let digits = short.trim_end_matches(|c: char| c.is_ascii_alphabetic());
                     let badge_txt = if digits.is_empty() { short.clone() } else { digits.to_string() };
                     let mark = if acc_label.ends_with("Low") && !acc_label.ends_with("Mid-Low") {
@@ -523,17 +534,21 @@ impl App {
                         ""
                     };
                     result_dan = Some((short, badge_txt, mark.to_string()));
+                    if self.session_best_reform.as_ref().is_none_or(|(_, d)| eff_dp > *d) {
+                        self.session_best_reform = Some((acc_label.clone(), eff_dp));
+                    }
                     if !extra_line.is_empty() {
                         extra_line.push(fmt::plain(" · "));
                     }
                     extra_line.push(fmt::Span { color: Some(crate::theme::ACCENT), ..fmt::bold(format!("≈ Reform {acc_label}")) });
-                    tip.push_str(&format!("\nReform for {:.2}% acc: {acc_label} (DP {eff_dp:.2}, map base {} DP {:.2})", 100. * v.acc, base.label, base.dp));
+                    tip.push_str(&format!("\nReform for {:.2}% acc: {acc_label} (DP {eff_dp:.2}, map base {base_label} DP {base_dp:.2})", 100. * v.acc));
                 }
                 if !extra_line.is_empty() {
                     lines.push(extra_line);
                 }
                 self.result = Some((lines, tip));
                 self.result_dan = result_dan;
+                self.session_plays = self.session_plays.saturating_add(1);
                 for m in MODES.into_iter().filter(|m| v.targets.iter().any(|t| t == m)) {
                     self.views.get_mut(m).expect("a tab").played = true;
                 }

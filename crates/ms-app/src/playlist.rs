@@ -1341,6 +1341,25 @@ impl App {
         if self.views[mode].target.is_none() {
             theme::card(ui, |ui| theme::dim(ui, "Press Next for a map: its title is copied to your clipboard, paste it into osu!'s song search (Ctrl+V)."));
         }
+        if self.session_plays > 0 {
+            let mins = self.session_started.elapsed().as_secs() / 60;
+            let mut parts = vec![format!("Session: {} play{}", self.session_plays, if self.session_plays == 1 { "" } else { "s" })];
+            if mins > 0 {
+                parts.push(format!("{mins}m"));
+            }
+            if let Some(ma) = self.session_best_ma {
+                let ma_s = if ma.is_infinite() { "∞".to_string() } else { format!("{ma:.1}:1") };
+                parts.push(format!("best MA {ma_s}"));
+            }
+            if let Some((ref label, _)) = self.session_best_reform {
+                parts.push(format!("peak ≈ {label}"));
+            }
+            let ph = self.views[mode].phase.as_str();
+            if !ph.is_empty() {
+                parts.push(ph.to_string());
+            }
+            theme::dim_small(ui, parts.join(" · "));
+        }
         if let Some((lines, tip)) = &self.result {
             let reform_tint = Color32::from_rgb(0x7c, 0xb8, 0xff);
             let dan = self.result_dan.clone();
