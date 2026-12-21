@@ -1063,6 +1063,38 @@ impl App {
             }
         }
 
+        // Compact accuracy-goal preview (Reform equivalent at 96% / 98% / 99%) + local rating feedback.
+        if let Some(ref_est) = r.reform_isor.as_ref().or(r.reform_legacy.as_ref()) {
+            let (l96, _, _) = ms_dan::reform_for_acc(ref_est.dp, 0.96);
+            let (l98, _, _) = ms_dan::reform_for_acc(ref_est.dp, 0.98);
+            let (l99, _, _) = ms_dan::reform_for_acc(ref_est.dp, 0.99);
+            ui.add_space(px(2.));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(px(6.), px(2.));
+                theme::dim_small(ui, format!("Acc: 96% → {l96}  ·  98% → {l98}  ·  99% → {l99}"))
+                    .on_hover_text("Estimated effective Reform dan performance for each accuracy milestone (anchored at the 96% pass threshold).");
+            });
+            if let Some(a) = self.analysis().cloned() {
+                let fb_key = crate::dan_feedback::make_key(&a.title, &a.version, a.rate);
+                let cur = crate::dan_feedback::get(&fb_key);
+                ui.add_space(px(2.));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = px(4.);
+                    theme::dim_small(ui, "Rate:");
+                    for (v, lbl, tip) in [
+                        (crate::dan_feedback::Verdict::Underrated, "Under", "Flag as harder than estimated (saved locally)"),
+                        (crate::dan_feedback::Verdict::Accurate, "Fair", "Flag as accurately estimated (saved locally)"),
+                        (crate::dan_feedback::Verdict::Overrated, "Over", "Flag as easier than estimated (saved locally)"),
+                    ] {
+                        let sel = cur == Some(v);
+                        if ui.selectable_label(sel, RichText::new(lbl).text_style(TextStyle::Small)).on_hover_text(tip).clicked() {
+                            crate::dan_feedback::toggle(fb_key.clone(), v);
+                        }
+                    }
+                });
+            }
+        }
+
         if dd.playlists {
             ui.add_space(px(3.));
             let mut open_preset = None;
