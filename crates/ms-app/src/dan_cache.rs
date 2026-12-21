@@ -9,7 +9,48 @@ use ms_data::paths::cache;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+static SCANNING: AtomicBool = AtomicBool::new(false);
+
+pub fn is_scanning() -> bool {
+    SCANNING.load(Ordering::Relaxed)
+}
+
+/// Pre-cache 4K dan reports on a background thread for `(sha256, rate)` pairs not yet in `dan4k_cache.json`.
+/// Returns `true` if a new scan thread was started.
+pub fn scan_missing(jobs: Vec<(String, f64)>, ctx: eframe::egui::Context) -> bool {
+    if jobs.is_empty() || SCANNING.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    let lazer = ms_data::paths::lazer_data();
+    let stable = ms_data::paths::stable_store();
+    std::thread::spawn(move || {
+        for (sha, rate) in jobs {
+            let key = make_key(&sha, rate, "");
+            if get(&key).is_some() {
+                continue;
+            }
+            let path = ms_data::paths::local_file(&sha, &lazer)
+                .filter(|p| p.is_file())
+                .or_else(|| ms_data::paths::local_file(&sha, &stable).filter(|p| p.is_file()));
+            let Some(path) = path else { continue };
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            let Ok(chart) = ms_calc::chart::parse(&bytes) else { continue };
+            if chart.keys != 4 {
+                continue;
+            }
+            if let Some(rep) = ms_dan::analyze(&chart, rate) {
+                put(key, &rep);
+                ctx.request_repaint();
+            }
+        }
+        SCANNING.store(false, Ordering::SeqCst);
+        ctx.request_repaint();
+    });
+    true
+}
 
 const CACHE_VERSION: u32 = 1;
 const MAX_ENTRIES: usize = 1500;

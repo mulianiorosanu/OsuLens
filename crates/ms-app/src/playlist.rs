@@ -1166,6 +1166,30 @@ impl App {
             .ui(ui, |ui| {
                 ui.set_min_width(theme::px(170.));
                 ScrollArea::vertical().id_salt("dan_filter_menu").max_height(menu_max_h).show(ui, |ui| {
+                    let missing: Vec<(String, f64)> = self.views[self.mode()]
+                        .shown
+                        .iter()
+                        .filter(|c| c.keys == 4 && c.installed)
+                        .filter_map(|c| {
+                            let sha = c.sha.as_deref()?;
+                            let key = crate::dan_cache::make_key(sha, c.rate, "");
+                            crate::dan_cache::get(&key).is_none().then(|| (sha.to_string(), c.rate))
+                        })
+                        .collect();
+                    let scanning = crate::dan_cache::is_scanning();
+                    if scanning {
+                        theme::dim_small(ui, "Scanning 4K dans in background…");
+                        ui.separator();
+                    } else if !missing.is_empty() {
+                        if ui
+                            .button(format!("Scan visible 4K ({})", missing.len()))
+                            .on_hover_text("Pre-compute 4K dan estimates in the background for uncached maps in this tab.")
+                            .clicked()
+                        {
+                            crate::dan_cache::scan_missing(missing, ui.ctx().clone());
+                        }
+                        ui.separator();
+                    }
                     if ui.selectable_label(self.dan_filter.is_none(), "All tiers (no filter)").clicked() {
                         self.dan_filter = None;
                     }
