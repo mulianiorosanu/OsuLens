@@ -18,6 +18,11 @@
   #skills span { margin-right: 8px; }
   #skills span:first-child { font-weight: 700; }
   #skills .tag { font-size: 85%; font-weight: 400; opacity: 0.8; vertical-align: super; }
+  #dan4k { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; font-size: 11px; }
+  .pill { padding: 1px 6px; border-radius: 4px; background: rgba(255, 255, 255, .08); color: #eff0f1; }
+  .pill.reform { border-left: 2px solid #7cb8ff; }
+  .pill.ln { border-left: 2px solid #f6c453; }
+  .pill sup { font-size: 9px; opacity: 0.85; margin-left: 1px; }
   #graph { display: block; width: 100%; height: 42px; margin: 4px 0; }
   #pick { border-top: 1px solid #4d5157; padding-top: 5px; }
   #pick b { color: #57c26e; }
@@ -34,6 +39,7 @@
     <div class="dim" id="nps"></div>
   </div>
   <div class="line" id="skills"></div>
+  <div id="dan4k"></div>
   <canvas id="graph" width="380" height="42"></canvas>
   <div class="row"><div class="dim">Expected accuracy<span id="form"></span></div><div id="expected"></div></div>
   <div class="row" id="pick"><div class="line" id="pick_title"></div><b id="pick_rate"></b></div>
@@ -70,8 +76,29 @@
     $('title').textContent = [s.title, s.artist].filter(Boolean).join('  ·  ');
     $('version').textContent = s.version || '';
     $('rating').textContent = s.rating == null ? '–' : s.rating.toFixed(1);
-    $('context').textContent = s.context || '';
+    const sr = s.osu_stars == null ? '' : `★ ${s.osu_stars.toFixed(2)} · `;
+    $('context').textContent = `${sr}${s.context || ''}`;
     $('nps').textContent = s.nps == null ? '' : `${s.nps.toFixed(1)} NPS · LN ${s.ln}%`;
+    const subMark = sub => ({ Low: '--', 'Mid-Low': '-', Mid: '', 'Mid-High': '+', High: '++' }[sub] || '');
+    const danPills = [];
+    if (s.dan4k && s.dan4k.reform_isor) {
+      const e = s.dan4k.reform_isor;
+      const p = document.createElement('span');
+      p.className = 'pill reform';
+      p.textContent = `Reform ${e.label}`;
+      const m = subMark(e.sublevel);
+      if (m) { const sup = document.createElement('sup'); sup.textContent = m; p.append(sup); }
+      danPills.push(p);
+    }
+    if (s.dan4k && s.dan4k.ln_course) {
+      const e = s.dan4k.ln_course;
+      const p = document.createElement('span');
+      p.className = 'pill ln';
+      p.textContent = `LN ${e.label}${s.dan4k.ln_route === 'ln' ? '' : ' (ref)'}`;
+      danPills.push(p);
+    }
+    $('dan4k').replaceChildren(...danPills);
+    $('dan4k').style.display = danPills.length ? 'flex' : 'none';
     $('skills').replaceChildren(...(s.skills || []).map(k => {
       const e = document.createElement('span');
       const tag = t => { const g = document.createElement('small'); g.className = 'tag'; g.textContent = t; return g; };
