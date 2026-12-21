@@ -102,15 +102,32 @@ jobs:
           ).splitlines()
 
           added, changed, fixed = [], [], []
+          conv_re = re.compile(
+              r"^(feat|add|fix|perf|refactor|style|docs|build|ci|test|chore|revert)"
+              r"(?:\(([^)]+)\))?(!)?:\s*(.+)$",
+              flags=re.I,
+          )
           for msg in (m.strip() for m in raw if m.strip()):
-              clean = re.sub(r"^(feat|add|fix|chore|refactor|docs|style|perf|ci)(\([^)]+\))?!?:\s*", "", msg, flags=re.I)
-              low = msg.lower()
-              if re.match(r"^(feat|add|added|new|implement|create|introduce)\b", low):
-                  added.append(f"- {clean}")
-              elif re.match(r"^(fix|fixed|bug|resolve|patch|correct)\b", low):
-                  fixed.append(f"- {clean}")
+              m = conv_re.match(msg)
+              if m:
+                  kind, scope, breaking, desc = m.group(1).lower(), m.group(2), m.group(3), m.group(4).strip()
+                  prefix = f"**{scope}:** " if scope else ""
+                  bang = "BREAKING: " if breaking else ""
+                  bullet = f"- {bang}{prefix}{desc}"
+                  if kind in ("feat", "add"):
+                      added.append(bullet)
+                  elif kind == "fix":
+                      fixed.append(bullet)
+                  else:
+                      changed.append(bullet)
               else:
-                  changed.append(f"- {clean}")
+                  low = msg.lower()
+                  if re.match(r"^(added|new|implement|create|introduce)\b", low):
+                      added.append(f"- {msg}")
+                  elif re.match(r"^(fixed|bug|resolve|patch|correct)\b", low):
+                      fixed.append(f"- {msg}")
+                  else:
+                      changed.append(f"- {msg}")
 
           lines = [
               "Download `DanLens.exe` (Windows) or `danlens-linux-x86_64` (Linux).",
