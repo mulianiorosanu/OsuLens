@@ -120,6 +120,36 @@ impl App {
         let n = (pts.len() - 1).max(1) as f32;
         let points: Vec<(f32, f32)> = pts.iter().enumerate().map(|(i, v)| (rect.left() + i as f32 * rect.width() / n, rect.bottom() - rect.height() * (*v / top) as f32)).collect();
         let p = ui.painter_at(rect.expand(px(4.))); // room for the marker's dot on a peak
+        // Highlight the hardest 10-second crux window (real time at current rate).
+        let crux_range = a.span.and_then(|(t0, t1)| {
+            let span_ms = (t1 - t0).max(1.);
+            let win_ms = 10_000. * a.rate;
+            if span_ms <= win_ms * 1.2 || pts.len() < 4 {
+                return None;
+            }
+            let win_pts = ((win_ms / span_ms) * pts.len() as f64).round().max(1.) as usize;
+            if win_pts >= pts.len() {
+                return None;
+            }
+            let mut sum: f64 = pts[..win_pts].iter().sum();
+            let mut best = (0usize, sum);
+            for i in 1..=(pts.len() - win_pts) {
+                sum += pts[i + win_pts - 1] - pts[i - 1];
+                if sum > best.1 {
+                    best = (i, sum);
+                }
+            }
+            let x0 = rect.left() + best.0 as f32 * rect.width() / n;
+            let x1 = rect.left() + (best.0 + win_pts - 1) as f32 * rect.width() / n;
+            let t_start = t0 + span_ms * (best.0 as f64 / n as f64);
+            let t_end = t0 + span_ms * ((best.0 + win_pts - 1) as f64 / n as f64);
+            Some((x0, x1, t_start, t_end))
+        });
+        if let Some((x0, x1, _, _)) = crux_range {
+            let band = egui::Rect::from_min_max(egui::pos2(x0, rect.top()), egui::pos2(x1, rect.bottom()));
+            p.rect_filled(band, 0., Color32::from_rgb(0xf6, 0xc4, 0x53).gamma_multiply(0.10));
+            p.hline(x0..=x1, rect.top(), Stroke::new(px(1.5), Color32::from_rgb(0xf6, 0xc4, 0x53).gamma_multiply(0.55)));
+        }
         p.add(strip(rect, &points, theme::PURPLE));
         if let (Some(live), Some((t0, t1))) = (self.live, a.span) {
             let f = (((live - t0) / (t1 - t0).max(1.)) as f32).clamp(0., 1.);
@@ -155,7 +185,17 @@ impl App {
             Some((_, name)) => name,
             None => {
                 let i = (((hover.x - rect.left()) / rect.width()).clamp(0., 1.) * n).round() as usize;
-                format!("{}difficulty {:.1}", time(hover.x), ms_rec::shown::stars(a.keys, pts[i.min(pts.len() - 1)]))
+                let base = format!("{}difficulty {:.1}", time(hover.x), ms_rec::shown::stars(a.keys, pts[i.min(pts.len() - 1)]));
+                if let Some((x0, x1, t_start, t_end)) = crux_range {
+                    if hover.x >= x0 && hover.x <= x1 {
+                        let choke = a.dan_report.as_ref().map_or(String::new(), |r| format!(" · choke {:.1} NPS", r.choke_10s_nps));
+                        format!("{base}\nHardest 10s crux: {}–{}{choke}", at_rate(t_start, a.rate), at_rate(t_end, a.rate))
+                    } else {
+                        base
+                    }
+                } else {
+                    base
+                }
             }
         };
         response.on_hover_text_at_pointer(text);

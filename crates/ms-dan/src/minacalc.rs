@@ -73,26 +73,39 @@ impl MsdScores {
 fn find_msd_exe() -> Option<&'static PathBuf> {
     static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
     PATH.get_or_init(|| {
+        if let Ok(explicit) = std::env::var("DANLENS_MSD") {
+            let p = PathBuf::from(explicit);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        let names: &[&str] = if cfg!(windows) {
+            &["msd.exe"]
+        } else {
+            &["msd", "msd-linux-x86_64", "msd.exe"]
+        };
         let mut cands = Vec::new();
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                cands.push(dir.join("msd.exe"));
-                cands.push(dir.join("tools").join("bin").join("msd.exe"));
-                if let Some(up1) = dir.parent() {
-                    cands.push(up1.join("tools").join("bin").join("msd.exe"));
-                    if let Some(up2) = up1.parent() {
-                        cands.push(up2.join("tools").join("bin").join("msd.exe"));
+        for name in names {
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(dir) = exe.parent() {
+                    cands.push(dir.join(name));
+                    cands.push(dir.join("tools").join("bin").join(name));
+                    if let Some(up1) = dir.parent() {
+                        cands.push(up1.join("tools").join("bin").join(name));
+                        if let Some(up2) = up1.parent() {
+                            cands.push(up2.join("tools").join("bin").join(name));
+                        }
                     }
                 }
             }
+            if let Ok(cwd) = std::env::current_dir() {
+                cands.push(cwd.join("tools").join("bin").join(name));
+                cands.push(cwd.join("DanLens").join("tools").join("bin").join(name));
+                cands.push(cwd.join("Dan-Overlay").join("tools").join("bin").join(name));
+            }
+            // Compile-time workspace root fallback for dev/tests
+            cands.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("tools").join("bin").join(name));
         }
-        if let Ok(cwd) = std::env::current_dir() {
-            cands.push(cwd.join("tools").join("bin").join("msd.exe"));
-            cands.push(cwd.join("DanLens").join("tools").join("bin").join("msd.exe"));
-            cands.push(cwd.join("Dan-Overlay").join("tools").join("bin").join("msd.exe"));
-        }
-        // Compile-time workspace root fallback for dev/tests
-        cands.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("tools").join("bin").join("msd.exe"));
         cands.into_iter().find(|p| p.is_file())
     })
     .as_ref()
@@ -125,13 +138,24 @@ fn calc_native(chart: &Chart, rate: f64) -> Option<MsdScores> {
         .collect();
     let json = serde_json::to_vec(&payload).ok()?;
 
-    let mut cmd = Command::new(exe);
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]
-    {
+    let mut cmd = {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+        let mut c = Command::new(exe);
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        if exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+            let mut c = Command::new("wine");
+            c.arg(exe);
+            c
+        } else {
+            Command::new(exe)
+        }
+    };
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = cmd.spawn().ok()?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(&json);
