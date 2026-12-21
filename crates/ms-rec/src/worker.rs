@@ -31,6 +31,8 @@ const CONVERT_WAIT: Duration = Duration::from_secs(2); // skipping through a lis
 const NOT_RUNNING: &str = "osu! isn't running";
 /// kv: Next downloads maps you don't have (default) or opens them in osu! to look at first.
 pub const AUTO_DOWNLOAD: &str = "auto_download";
+/// kv: pre-download the next website map in the background before clicking Next (default on).
+pub const PREFETCH_WEB: &str = "prefetch_web";
 pub const AUTO_RANKED: &str = "auto_ranked"; // fetch new ranked PP maps (website charts window, default off)
 pub const PP_FLOOR: &str = "pp_floor"; // ★ from which a perfect play enters the top 100 (`pp::top100_stars`), for that fetch
 const NPS_CLOCK: f64 = 300.; // s: a break this long re-predicts NPS/Skills once for the cooled warm-up
@@ -2415,6 +2417,10 @@ impl Worker {
     /// The upcoming pick's website set is downloaded while the current one is played: Next then only imports it.
     fn fetch_ahead(&mut self, next: Option<&Pick>) {
         let auto = kv_get(&self.db, AUTO_DOWNLOAD).and_then(|v| v.as_bool()).unwrap_or(true);
+        let prefetch = kv_get(&self.db, PREFETCH_WEB).and_then(|v| v.as_bool()).unwrap_or(true);
+        if !prefetch {
+            return;
+        }
         let stable = self.shown.client == "stable";
         let set = next.filter(|p| crate::navigation::delivers(p, auto)).and_then(|p| converts::set_to_download(p, &self.db, stable));
         if set == self.ahead || cfg!(test) { // tests stay off the network and the real cache folder

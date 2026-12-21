@@ -319,6 +319,10 @@ impl App {
         if theme::checkbox(ui, &mut auto, "Next downloads website maps into osu!").on_hover_text("On: a picked website map or website convert is downloaded and imported into osu! by itself.\nOff: Next opens the map in osu! so you can look at it first; a website convert opens its original, then Settings → Convert this map adds the convert.").changed() {
             let _ = ms_data::store::kv_set(&self.db, ms_rec::worker::AUTO_DOWNLOAD, &Value::Bool(auto));
         }
+        let mut prefetch = kv_get(&self.db, ms_rec::worker::PREFETCH_WEB).and_then(|v| v.as_bool()).unwrap_or(true);
+        if theme::checkbox(ui, &mut prefetch, "Pre-download next website map before clicking Next").on_hover_text("On: DanLens downloads the upcoming website map in the background so Next feels instant.\nOff: only starts downloading a website map after you click Next.").changed() {
+            let _ = ms_data::store::kv_set(&self.db, ms_rec::worker::PREFETCH_WEB, &Value::Bool(prefetch));
+        }
         let mut ranked = kv_get(&self.db, ms_rec::worker::AUTO_RANKED).and_then(|v| v.as_bool()).unwrap_or(false);
         if theme::checkbox(ui, &mut ranked, "Fetch new ranked PP maps").on_hover_text("By itself, at start and every 24 hours, never while you play: ranked maps newer than the population data, on your PP tab's keymodes you have played, from the star rating where a perfect play enters your top 100. No Start needed.").changed() {
             let _ = ms_data::store::kv_set(&self.db, ms_rec::worker::AUTO_RANKED, &Value::Bool(ranked));
