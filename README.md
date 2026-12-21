@@ -29,12 +29,16 @@ For every selected 4K beatmap, DanLens runs the new pure-Rust `ms-dan` crate on 
 
 - Displays **all 35 bundled PNG badges** from Dan-Overlay (Reform `Alpha–Kappa`, all 7 Celestial tiers, all 18 Signicial stages).
 - Adds `mania-tracker.com`-style superscript sublevel marks (`--`, `-`, _(none for Mid)_, `+`, `++`) beside the badge alongside the full sublevel text (`Low`, `Mid-Low`, `Mid`, `Mid-High`, `High`).
+- Supports **per-estimator visibility toggles**, a **compact badge-strip mode** (for OBS / minimal overlays), a **Reform estimator spread indicator** (`Δ`), a **next-tier progress bar**, **accuracy milestone previews** (`96% / 98% / 99%`), and local **rating feedback** (`Under` / `Fair` / `Over`).
+- Includes a **7K Dan Estimate** card calibrated via `calib/dan4k/sr_means_7k.json` (`0th–10th`, `Gamma`, `Azimuth`, `Zenith`, `Stellium`).
 - Includes **custom progressive vector placeholder emblems** for `1st–10th` Reform, Shoegazer (`1st–10th`, `Luminal`, `Tachyon`), and LN Course (`1st–10th`, `夜明け Yoake`–`夜風 Yokaze`).
 
 ### Title Card & Backgrounds
 
 - Shows the **official `osu!` star rating** (via `rosu-pp`, `lazer(true)`, rate-aware) right after `4K` and before ManiaScope's dan calculation.
-- Displays the **Reform (ISOR)** and **LN Course** badges directly in the title card alongside ManiaScope's own readout.
+- Includes a **quick rate preview selector** (`Live` or `0.75x–1.50x`), **hardest 10s crux window** highlighting on the difficulty timeline, and **post-play MA ratio (`300g/300`) & judgement breakdown** on the result line.
+- Displays the **Reform (ISOR)** and **LN Course** badges directly in the title card alongside ManiaScope's own readout, and syncs official SR + 4K dan pills to the **tosu/OBS browser overlay** (`assets/overlay/DanLens/index.html`).
+- Persists 4K `ms-dan` analyses to `<cache>/dan4k_cache.json` and supports **Dan Filter** tier filtering and inline Reform labels on cached 4K cards in the **Playlist** window (with scrollable `Dan Skillsets` / `Dan Filter` menus and scrollable **Settings** tabs).
 - Resolves beatmap background images for both **osu!lazer** (`client.realm`) and **osu!stable** (`osu!.db` → `Songs/<folder>/<file>`, even when reading ManiaScope's content-addressed blob store), rendered on the window backdrop, the main window's title card, and **every card in the Playlist window** with rounded horizontal gradient scrims.
 
 ### Dan Skillsets Playlist Integration
@@ -96,16 +100,16 @@ cargo build --release -p ms-app --manifest-path Cargo.toml
 
 The compiled binary is written to `target/release/danlens.exe` (Windows) or `target/release/danlens` (Linux).
 
-### MinaCalc (`msd.exe`)
+### MinaCalc (`msd.exe` / `msd`)
 
-`tools/bin/msd.exe` is used for **Reform (MSD)** role breakdowns and the ISOR Ridge corrector. If `msd.exe` is not present (e.g. on Linux or if removed), all SR-based estimators still run cleanly in SR-only mode.
+`tools/bin/msd.exe` (or `msd` / `msd-linux-x86_64` on Linux, or `DANLENS_MSD` env override; `.exe` can run via `wine` on non-Windows) is used for **Reform (MSD)** role breakdowns and the ISOR Ridge corrector. If unavailable, all SR-based estimators still run cleanly in SR-only mode.
 
 ---
 
 ## Known Notes & Limitations
 
-- `calib/dan4k/rice_model.json` (`e4_v1` MoE bundle) is included in the repository for future work, but `ms-dan`'s ISOR path currently runs the full triangulation + `lin_base` + top-scale gate + dual-band RBF Ridge + transition entropy + P2 head + Gaussian anchors stack.
-- `DanLens` calculates Dan-Overlay estimates for **4K** charts. Non-4K charts continue to use ManiaScope's built-in rating and dan displays.
+- `calib/dan4k/rice_model.json` (`e4_v1` 2.4 MB Smooth C1 Band-Adaptive MoE bundle — 2-seed GBDT + Matérn-3/2 SVR + L1-RKHS + ISOR-Phys96 v2a, 450+ engineered features) is included in the repository for a dedicated future port; `ms-dan`'s ISOR path currently runs the full triangulation + `lin_base` + top-scale gate + dual-band RBF Ridge + transition entropy + P2 head + Gaussian anchors stack.
+- `DanLens` calculates Dan-Overlay estimates for **4K** charts and a Sunny SR tier estimate (`sr_means_7k.json`) for **7K** charts. Other keymodes use ManiaScope's built-in rating and dan displays.
 - On osu!stable, newly added maps enter playlists after osu! closes and rewrites `osu!.db`; selecting them live works immediately.
 
 ---
