@@ -729,6 +729,43 @@ impl App {
             ui.spacing_mut().item_spacing.x = px(6.);
             ui.label(RichText::new("4K Dan Estimates").strong().color(ACCENT))
                 .on_hover_text("Multiple community dan rulers computed from this chart. DP (Dan Points) is a continuous difficulty index where each whole step roughly corresponds to a dan tier.");
+            // Flag when Reform rulers strongly disagree (gimmicks, heavy tech/jack, or rate-skewed maps).
+            let reform_dps: Vec<(&str, f64)> = [
+                r.reform_isor.as_ref().map(|e| ("ISOR", e.dp)),
+                r.reform_legacy.as_ref().map(|e| ("SR v3", e.dp)),
+                r.reform_minacalc.as_ref().map(|e| ("MSD", e.dp)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            if reform_dps.len() >= 2 {
+                let min_dp = reform_dps.iter().map(|(_, v)| *v).fold(f64::INFINITY, f64::min);
+                let max_dp = reform_dps.iter().map(|(_, v)| *v).fold(f64::NEG_INFINITY, f64::max);
+                let spread = max_dp - min_dp;
+                if spread >= 0.75 {
+                    let high = spread >= 1.5;
+                    let col = if high {
+                        Color32::from_rgb(0xff, 0x7b, 0x72)
+                    } else {
+                        Color32::from_rgb(0xf6, 0xc4, 0x53)
+                    };
+                    let detail = reform_dps
+                        .iter()
+                        .map(|(n, v)| format!("{n}: {v:.2}"))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    let tip = format!(
+                        "High estimator spread ({spread:.2} DP across Reform rulers).\n{detail}\n\nThis usually indicates a gimmicky, heavily patterned, or rate-skewed chart."
+                    );
+                    ui.label(
+                        RichText::new(format!("Δ{spread:.1}"))
+                            .color(col)
+                            .strong()
+                            .text_style(TextStyle::Small),
+                    )
+                    .on_hover_text(tip);
+                }
+            }
             let sub = if r.tech_subtype != "generic" {
                 format!(" · {}", r.tech_subtype.replace('_', " "))
             } else {
@@ -741,6 +778,43 @@ impl App {
             ui.add(egui::Label::new(RichText::new(&meta).color(DIM).text_style(TextStyle::Small)).truncate())
                 .on_hover_text(meta_tip);
         });
+        // Slim progress bar showing position between the current Reform tier and the next tier.
+        if let Some(ref_est) = r.reform_isor.as_ref().or(r.reform_legacy.as_ref()) {
+            let dp = ref_est.dp;
+            let idx = ((dp as isize) - 1).clamp(0, (ms_dan::estimators::DAN_ORDER.len() - 1) as isize) as usize;
+            let next_idx = idx + 1;
+            let frac = if dp >= 1.0 && next_idx < ms_dan::estimators::DAN_ORDER.len() {
+                (dp - dp.floor()).clamp(0.0, 1.0)
+            } else if next_idx >= ms_dan::estimators::DAN_ORDER.len() {
+                1.0
+            } else {
+                0.0
+            };
+            let cur_name = ms_dan::estimators::DAN_ORDER[idx];
+            let tip = if next_idx < ms_dan::estimators::DAN_ORDER.len() {
+                let next_name = ms_dan::estimators::DAN_ORDER[next_idx];
+                format!(
+                    "{cur_name} → {next_name}: {:.0}% (DP {dp:.2}, +{:.2} to {next_name})\nSublevel: {}",
+                    frac * 100.0,
+                    (1.0 - frac).max(0.0),
+                    ref_est.sublevel
+                )
+            } else {
+                format!("{cur_name} (top Reform tier · DP {dp:.2})")
+            };
+            ui.add_space(px(1.));
+            let (bar_rect, bar_resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), px(4.)), Sense::hover());
+            let painter = ui.painter();
+            painter.rect_filled(bar_rect, px(2.), theme::BUTTON);
+            let mut fill = bar_rect;
+            fill.set_width((bar_rect.width() * frac as f32).max(px(2.)));
+            painter.rect_filled(fill, px(2.), reform_tint.gamma_multiply(0.85));
+            for q in [0.2_f32, 0.4, 0.6, 0.8] {
+                let x = bar_rect.left() + bar_rect.width() * q;
+                painter.vline(x, bar_rect.y_range(), Stroke::new(1., theme::CARD.gamma_multiply(0.75)));
+            }
+            bar_resp.on_hover_text(tip);
+        }
         ui.add_space(px(2.));
 
         let row = |ui: &mut Ui, name: &str, icon_key: Option<String>, badge_text: &str, sub_mark: &str, badge_tint: Color32, value: String, meta: String, tip: String| {
