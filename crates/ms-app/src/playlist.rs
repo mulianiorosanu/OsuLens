@@ -871,12 +871,10 @@ impl App {
                         continue;
                     }
                 }
-                let (number, sub) = row_text(c, mode, &units);
-                let sub = if let Some(ref e) = cached_reform {
-                    format!("{} · {sub}", e.label)
-                } else {
-                    sub
-                };
+                let (number, mut sub) = row_text(c, mode, &units);
+                if let Some(ref e) = cached_reform {
+                    sub.insert(0, e.label.clone());
+                }
                 let row_bg = self.card_bgs.get(c.sha.as_deref(), c.md5.as_deref(), c.set_id, c.installed).cloned();
                 let row = ui.scope_builder(UiBuilder::new().id_salt(i).sense(Sense::click()), |ui| {
                     ui.style_mut().interaction.selectable_labels = false; // selectable text took the hover from its row (user 2026-11-01)
