@@ -83,6 +83,7 @@ pub struct Session {
     pub attempts: Vec<Arc<Attempt>>, // current-session form only
     pub seen_attempts: Vec<Arc<Attempt>>, // every attempt; Session.history_attempts is the last HISTORY_S of these
     pub warm_flag: bool,
+    pub force_warmup: bool,
     pub warmup: Option<Arc<Model>>,
     pub consts: Arc<Consts>,
     transfer: Arc<Vec<Vec<f64>>>,
@@ -225,9 +226,15 @@ impl Session {
         // A press after the last play and close before this session belongs to it: the session only begins at its first play,
         // so Skip warmup before that play was dropped (user 2026-11-02: the PP list stayed warm-up).
         let begin = current_events.first().map_or(now, |e| e.t);
-        let early = ev[..start].iter().rev().take_while(|e| !matches!(e.kind.as_str(), "start" | "finish" | "abort" | "reset"))
-            .any(|e| e.kind == "skip_warmup" && begin - e.t <= SESSION_GAP);
-        let warm_flag = early || current_events.iter().any(|e| e.kind == "skip_warmup");
+        let latest_warm_toggle = ev[..start].iter().rev()
+            .take_while(|e| !matches!(e.kind.as_str(), "start" | "finish" | "abort" | "reset"))
+            .filter(|e| matches!(e.kind.as_str(), "skip_warmup" | "force_warmup") && begin - e.t <= SESSION_GAP)
+            .next()
+            .into_iter()
+            .chain(current_events.iter().filter(|e| matches!(e.kind.as_str(), "skip_warmup" | "force_warmup")))
+            .max_by_key(|e| e.id);
+        let warm_flag = latest_warm_toggle.is_some_and(|e| e.kind == "skip_warmup");
+        let force_warmup = latest_warm_toggle.is_some_and(|e| e.kind == "force_warmup");
         let mut events_by_map: HashMap<String, Vec<Arc<Event>>> = HashMap::default();
         let mut offer_times: HashMap<Option<String>, Vec<f64>> = HashMap::default();
         let name = |b: &Option<String>| b.clone().unwrap_or_else(|| "None".to_string());
@@ -249,7 +256,7 @@ impl Session {
         }));
         let retry_played = evidence().filter(|a| !shuffled(a)).filter_map(|a| a.beatmap.clone()).collect();
         let current = current_events.iter().map(|e| e.id).collect();
-        Session { now, events: current_events, all: ev, attempts, seen_attempts, warm_flag, warmup, consts, transfer, events_by_map,
+        Session { now, events: current_events, all: ev, attempts, seen_attempts, warm_flag, force_warmup, warmup, consts, transfer, events_by_map,
                   attempts_by_map, offer_times, played, retry_played, current }
     }
 
@@ -277,12 +284,13 @@ impl Session {
         }).collect();
         let mut view = Session::new(events, self.now, Some(warmup), self.consts.clone(), self.transfer.clone());
         view.warm_flag = self.warm_flag;
+        view.force_warmup = self.force_warmup;
         view
     }
 
     /// A click changes freshness, not ability. Clock decay gets a cheap 30 s bucket.
     pub fn model_key(&self) -> (i64, i64, bool, bool) {
-        let last = self.events.iter().filter(|e| matches!(e.kind.as_str(), "finish" | "abort" | "reset" | "skip_warmup" | "attempt_note" | "pp_result"))
+        let last = self.events.iter().filter(|e| matches!(e.kind.as_str(), "finish" | "abort" | "reset" | "skip_warmup" | "force_warmup" | "attempt_note" | "pp_result"))
             .map(|e| e.id).max().unwrap_or(0);
         (last, (self.now / 30.) as i64, !self.events.is_empty(), self.warm_flag)
     }
@@ -312,6 +320,9 @@ impl Session {
 
     /// Relevant minutes in this keymode. Other keymodes cannot erase cold readiness.
     pub fn activation(&self, keys: i64, family: Option<usize>) -> f64 {
+        if self.force_warmup {
+            return 0.;
+        }
         if self.warm_flag {
             return WARM_MINUTES;
         }
@@ -537,7 +548,7 @@ impl Session {
         let minutes: f64 = zs.iter().filter(|x| x.1 > -1.)
             .map(|(a, _)| (a.end - a.t).max(0.).min(a.num("length").filter(|&l| l != 0.).unwrap_or(900.)) / 60.).sum();
         let strong = zs.iter().any(|(a, z)| *z >= 0.5 && a.text("purpose") != Some("warmup"));
-        if !(self.warm_flag || strong || n >= WARMUP_MAX || warmups >= WARMUP_MAX || minutes >= WARMUP_MINUTES) {
+        if self.force_warmup || !(self.warm_flag || strong || n >= WARMUP_MAX || warmups >= WARMUP_MAX || minutes >= WARMUP_MINUTES) {
             return "warmup";
         }
         if self.current_keys().is_some_and(|k| self.form_state(k).0 == Some("fading")) {

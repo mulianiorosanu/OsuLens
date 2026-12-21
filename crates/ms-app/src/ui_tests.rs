@@ -156,13 +156,15 @@ fn skip_warmup_shows_only_while_the_tab_warms_up() {
     a.on_rec(list);
     let mut h = harness(a);
     h.step();
-    h.get_by_label("Skip warmup").click();
+    h.get_by_label("Warmup on").click();
     h.step();
     assert!(tasks(h.state()).iter().any(|t| matches!(t, Task::SkipWarmup)));
     let Out::Pool { mode, revision, selection_id, shown, note, summary, progress, key_counts, skill_counts, nps_pool, building, .. } = pool(h.state(), "nps", h.state().revision, vec![pick('a')]) else { unreachable!() };
     h.state_mut().on_rec(Out::Pool { mode, revision, selection_id, phase: "build".into(), shown, note, summary, progress, key_counts, skill_counts, nps_pool, building });
     h.step();
-    assert!(h.query_by_label("Skip warmup").is_none());
+    h.get_by_label("Warmup off").click();
+    h.step();
+    assert!(tasks(h.state()).iter().any(|t| matches!(t, Task::ForceWarmup)));
 }
 
 #[test]

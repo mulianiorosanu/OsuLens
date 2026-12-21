@@ -1259,8 +1259,19 @@ impl App {
                     ui.close();
                 }
             });
-            if self.views[mode].warmup && theme::button(ui, "Skip warmup").on_hover_text("Already warm: drop the warm-up maps and the cold-session prior for PP, NPS and Skills").clicked() {
-                self.q.put(Task::SkipWarmup);
+            let warming = self.views[mode].warmup;
+            let warm_label = if warming { "Warmup on" } else { "Warmup off" };
+            let warm_tip = if warming {
+                "Warm-up mode is ON. Click if you're already warm to drop warm-up maps and the cold-session prior."
+            } else {
+                "Warm-up mode is OFF. Click if you still need warm-up maps and the cold-session prior."
+            };
+            if ui.add(theme::Btn::new(warm_label).selected(warming)).on_hover_text(warm_tip).clicked() {
+                if warming {
+                    self.q.put(Task::SkipWarmup);
+                } else {
+                    self.q.put(Task::ForceWarmup);
+                }
             }
             if let Some(on) = self.tracking {
                 if ui.add(theme::Btn::new(if on { "Tracking on" } else { "Tracking off" }).selected(on)).on_hover_text("Paused plays stay excluded after imports and restarts. Resume for the next play.").clicked() {

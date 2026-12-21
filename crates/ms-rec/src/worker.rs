@@ -105,6 +105,7 @@ impl Task {
             Task::ProfileBuilt { .. } => "profile built",
             Task::NpsUpdate(_) => "nps update",
             Task::SkipWarmup => "skip warm-up",
+            Task::ForceWarmup => "force warm-up",
             Task::Lock(_) => "lock",
             Task::Import => "import",
             Task::Client(_) => "client",
@@ -144,6 +145,7 @@ pub enum Task {
     ProfileBuilt { generation: u64, built: std::result::Result<Arc<stats::Profile>, String> },
     NpsUpdate(Update),
     SkipWarmup,
+    ForceWarmup,
     Lock(Option<i64>),
     Import,
     Client(String),
@@ -935,6 +937,11 @@ impl Worker {
             Task::SkipWarmup => {
                 log_event(&self.db, "skip_warmup", None, None, &json!({}))?;
                 self.playlists.values_mut().for_each(|l| l.retain(|c| c.purpose != "warmup"));
+                self.request_nps();
+                self.publish(None)?;
+            }
+            Task::ForceWarmup => {
+                log_event(&self.db, "force_warmup", None, None, &json!({}))?;
                 self.request_nps();
                 self.publish(None)?;
             }
