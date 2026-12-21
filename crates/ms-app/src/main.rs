@@ -3,6 +3,7 @@
 mod app;
 mod backdrop;
 mod cleanup;
+mod dan_cache;
 mod dan_icons;
 mod fmt;
 mod mainview;

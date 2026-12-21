@@ -169,7 +169,20 @@ pub fn analyse(path: &Path, rate: f64, mods: &str, prm: &Params) -> Result<Analy
         dan_course: mods.is_empty() && ms_rec::dans::is_course(&sha),
         course: (rate == 1. && mods.is_empty()).then(|| ms_rec::dans::course(&sha)).flatten(),
         osu_stars: ms_calc::features::osu_stars(&data, rate),
-        dan_report: if keys == 4 { ms_dan::analyze(&chart, rate) } else { None },
+        dan_report: if keys == 4 {
+            let cache_key = crate::dan_cache::make_key(&sha, rate, mods);
+            if let Some(hit) = crate::dan_cache::get(&cache_key) {
+                Some(hit)
+            } else {
+                let fresh = ms_dan::analyze(&chart, rate);
+                if let Some(ref rep) = fresh {
+                    crate::dan_cache::put(cache_key, rep);
+                }
+                fresh
+            }
+        } else {
+            None
+        },
     })
 }
 
