@@ -466,20 +466,32 @@ impl App {
     /// The Settings window: General, and the website charts (one window, user 2026-11-21).
     pub fn menu_ui(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if ui.add(theme::Btn::new("General").selected(!self.open.web && !self.open.cleanup)).clicked() {
-                (self.open.web, self.web.saved, self.web.loaded, self.open.cleanup) = (false, false, false, false);
+            if ui.add(theme::Btn::new("General").selected(!self.open.web && !self.open.cleanup && !self.open.keys)).clicked() {
+                (self.open.web, self.web.saved, self.web.loaded, self.open.cleanup, self.open.keys, self.open.rebind) = (false, false, false, false, false, None);
+            }
+            if ui.add(theme::Btn::new("Keybindings").selected(self.open.keys)).on_hover_text("Customize keyboard shortcuts for the main and playlist windows").clicked() {
+                (self.open.web, self.open.cleanup, self.open.keys, self.open.rebind) = (false, false, true, None);
             }
             if ui.add(theme::Btn::new(self.web_label().replace('…', "")).selected(self.open.web)).on_hover_text("Maps you don't have, from the osu! website, for the NPS and Skills lists").clicked() {
-                (self.open.web, self.open.cleanup) = (true, false);
+                (self.open.web, self.open.cleanup, self.open.keys, self.open.rebind) = (true, false, false, None);
             }
             // lazer only: the stable paths were never tried on a real stable install (user 2026-11-26)
             if self.units.client == "lazer" && ui.add(theme::Btn::new("Clean up").selected(self.open.cleanup)).on_hover_text("Free disk space: rate copies of difficulties, and whole sets you can't use").clicked() && !self.open.cleanup {
-                (self.open.web, self.web.saved, self.web.loaded, self.open.cleanup) = (false, false, false, true);
+                (self.open.web, self.web.saved, self.web.loaded, self.open.cleanup, self.open.keys, self.open.rebind) = (false, false, false, true, false, None);
                 self.cleanup = Default::default();
             }
         });
         ui.add_space(4.);
         ui.spacing_mut().item_spacing.y = 5.;
+        if self.open.keys {
+            ScrollArea::vertical().id_salt("settings_keybindings").auto_shrink([false, false]).show(ui, |ui| {
+                theme::card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    self.keybindings_ui(ui);
+                });
+            });
+            return;
+        }
         if self.open.web {
             ScrollArea::vertical().id_salt("settings_web").auto_shrink([false, false]).show(ui, |ui| {
                 theme::card(ui, |ui| { ui.set_width(ui.available_width()); self.web_ui(ui) });
@@ -658,6 +670,61 @@ impl App {
         }
     }
 
+    fn keybindings_ui(&mut self, ui: &mut Ui) {
+        theme::section(ui, "Keybindings");
+        theme::dim_small(ui, "Click a key button and press any key to rebind. Press Escape to cancel, or Backspace to unbind.");
+        ui.add_space(6.);
+        if let Some(target) = self.open.rebind {
+            let captured = ui.input(|i| {
+                i.events.iter().find_map(|ev| {
+                    if let egui::Event::Key { key, pressed: true, repeat: false, .. } = ev {
+                        Some(*key)
+                    } else {
+                        None
+                    }
+                })
+            });
+            if let Some(key) = captured {
+                if key == egui::Key::Escape {
+                    self.open.rebind = None;
+                } else if key == egui::Key::Backspace {
+                    self.s.keys_bind.set(target, String::new());
+                    self.open.rebind = None;
+                    self.request_save();
+                } else {
+                    self.s.keys_bind.set(target, key.name().to_string());
+                    self.open.rebind = None;
+                    self.request_save();
+                }
+            }
+        }
+        for (id, label, tip) in crate::settings::Keybindings::ACTIONS {
+            ui.horizontal(|ui| {
+                ui.label(label).on_hover_text(tip);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let listening = self.open.rebind == Some(id);
+                    let cur = self.s.keys_bind.get(id);
+                    let btn_txt = if listening {
+                        "Press key…".to_string()
+                    } else if cur.is_empty() {
+                        "Unbound".to_string()
+                    } else {
+                        cur.to_string()
+                    };
+                    if ui.add_sized([92., 22.], theme::Btn::new(btn_txt).selected(listening)).clicked() {
+                        self.open.rebind = if listening { None } else { Some(id) };
+                    }
+                });
+            });
+        }
+        ui.add_space(8.);
+        if theme::button(ui, "Reset defaults").clicked() {
+            self.s.keys_bind = crate::settings::Keybindings::default();
+            self.open.rebind = None;
+            self.request_save();
+        }
+    }
+
     fn profile_ui(&mut self, ui: &mut Ui) {
         ui.label("Your osu! username or profile number. DanLens reads your public top 100 mania plays so PP suggestions know your bests. Empty = off.");
         let edit = ui.text_edit_singleline(&mut self.open.profile_text);
@@ -738,7 +805,7 @@ impl App {
                 if side(ui, "DanLens · Settings", |ui| a.menu_ui(ui)) {
                     a.open.menu = false;
                     a.open.profile = a.open.profile.filter(|first| *first);
-                    (a.open.web, a.web.saved, a.web.loaded, a.open.cleanup) = (false, false, false, false);
+                    (a.open.web, a.web.saved, a.web.loaded, a.open.cleanup, a.open.keys, a.open.rebind) = (false, false, false, false, false, None);
                 }
             }));
         }

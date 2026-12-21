@@ -1268,9 +1268,16 @@ impl App {
         }
         let enabled = self.next_enabled();
         if !ui.ctx().egui_wants_keyboard_input() {
+            let kb = &self.s.keys_bind;
+            let (k_next, k_skip, k_warm, k_track) = (
+                kb.key("playlist_next"),
+                kb.key("playlist_skip"),
+                kb.key("toggle_warmup"),
+                kb.key("toggle_tracking"),
+            );
             let (next_k, skip_k, warm_k, track_k) = ui.input(|i| {
-                let k = |key| i.key_pressed(key);
-                (k(egui::Key::N), k(egui::Key::S), k(egui::Key::W), k(egui::Key::T))
+                let p = |opt: Option<egui::Key>| opt.is_some_and(|key| i.key_pressed(key));
+                (p(k_next), p(k_skip), p(k_warm), p(k_track))
             });
             if next_k && enabled {
                 self.next();

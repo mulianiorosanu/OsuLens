@@ -99,6 +99,8 @@ pub struct Open {
     pub history_text: String,
     pub web: bool,
     pub cleanup: bool,
+    pub keys: bool, // Settings -> Keybindings tab
+    pub rebind: Option<&'static str>, // action waiting for a keypress
     pub rename: Option<(usize, String)>, // a playlist being renamed: (index, text)
     pub delete: Option<usize>,           // a playlist whose Delete waits for a second click
     pub drag: Option<(usize, f32)>,      // a tab being dragged: its strip place and where the pointer holds it

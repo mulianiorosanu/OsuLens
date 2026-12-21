@@ -56,6 +56,121 @@ impl Default for DanDisplay {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+/// Configurable keyboard shortcuts for the main and playlist windows (stored by `egui::Key::name()`).
+pub struct Keybindings {
+    pub rate_down: String,
+    pub rate_up: String,
+    pub rate_reset: String,
+    pub toggle_details: String,
+    pub toggle_playlist: String,
+    pub playlist_next: String,
+    pub playlist_skip: String,
+    pub toggle_warmup: String,
+    pub toggle_tracking: String,
+}
+
+impl Default for Keybindings {
+    fn default() -> Self {
+        Self {
+            rate_down: eframe::egui::Key::OpenBracket.name().to_string(),
+            rate_up: eframe::egui::Key::CloseBracket.name().to_string(),
+            rate_reset: eframe::egui::Key::Num0.name().to_string(),
+            toggle_details: eframe::egui::Key::D.name().to_string(),
+            toggle_playlist: eframe::egui::Key::P.name().to_string(),
+            playlist_next: eframe::egui::Key::N.name().to_string(),
+            playlist_skip: eframe::egui::Key::S.name().to_string(),
+            toggle_warmup: eframe::egui::Key::W.name().to_string(),
+            toggle_tracking: eframe::egui::Key::T.name().to_string(),
+        }
+    }
+}
+
+impl Keybindings {
+    pub const ACTIONS: [(&'static str, &'static str, &'static str); 9] = [
+        ("rate_down", "Main · Preview rate −0.05×", "Decrease preview rate"),
+        ("rate_up", "Main · Preview rate +0.05×", "Increase preview rate"),
+        ("rate_reset", "Main · Reset preview rate", "Return preview rate to Live (osu!)"),
+        ("toggle_details", "Main · Toggle details", "Show or hide skill detail bars"),
+        ("toggle_playlist", "Main · Toggle playlist", "Show or hide the playlist window"),
+        ("playlist_next", "Playlist · Next pick", "Advance to the next recommended map"),
+        ("playlist_skip", "Playlist · Skip pick (12h)", "Skip the current pick for 12 hours"),
+        ("toggle_warmup", "Playlist · Toggle warmup", "Switch Warmup on / Warmup off"),
+        ("toggle_tracking", "Playlist · Toggle tracking", "Switch Tracking on / Tracking off"),
+    ];
+
+    pub fn parse_key(name: &str) -> Option<eframe::egui::Key> {
+        if name.is_empty() {
+            return None;
+        }
+        eframe::egui::Key::ALL.iter().copied().find(|k| k.name().eq_ignore_ascii_case(name))
+    }
+
+    pub fn get(&self, id: &str) -> &str {
+        match id {
+            "rate_down" => &self.rate_down,
+            "rate_up" => &self.rate_up,
+            "rate_reset" => &self.rate_reset,
+            "toggle_details" => &self.toggle_details,
+            "toggle_playlist" => &self.toggle_playlist,
+            "playlist_next" => &self.playlist_next,
+            "playlist_skip" => &self.playlist_skip,
+            "toggle_warmup" => &self.toggle_warmup,
+            "toggle_tracking" => &self.toggle_tracking,
+            _ => "",
+        }
+    }
+
+    pub fn set(&mut self, id: &str, name: String) {
+        match id {
+            "rate_down" => self.rate_down = name,
+            "rate_up" => self.rate_up = name,
+            "rate_reset" => self.rate_reset = name,
+            "toggle_details" => self.toggle_details = name,
+            "toggle_playlist" => self.toggle_playlist = name,
+            "playlist_next" => self.playlist_next = name,
+            "playlist_skip" => self.playlist_skip = name,
+            "toggle_warmup" => self.toggle_warmup = name,
+            "toggle_tracking" => self.toggle_tracking = name,
+            _ => {}
+        }
+    }
+
+    pub fn key(&self, id: &str) -> Option<eframe::egui::Key> {
+        Self::parse_key(self.get(id))
+    }
+
+    pub fn from_json(v: &Value) -> Self {
+        let d = Self::default();
+        let get = |k: &str, def: &str| v[k].as_str().map(str::to_string).unwrap_or_else(|| def.to_string());
+        Self {
+            rate_down: get("rate_down", &d.rate_down),
+            rate_up: get("rate_up", &d.rate_up),
+            rate_reset: get("rate_reset", &d.rate_reset),
+            toggle_details: get("toggle_details", &d.toggle_details),
+            toggle_playlist: get("toggle_playlist", &d.toggle_playlist),
+            playlist_next: get("playlist_next", &d.playlist_next),
+            playlist_skip: get("playlist_skip", &d.playlist_skip),
+            toggle_warmup: get("toggle_warmup", &d.toggle_warmup),
+            toggle_tracking: get("toggle_tracking", &d.toggle_tracking),
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "rate_down": self.rate_down,
+            "rate_up": self.rate_up,
+            "rate_reset": self.rate_reset,
+            "toggle_details": self.toggle_details,
+            "toggle_playlist": self.toggle_playlist,
+            "playlist_next": self.playlist_next,
+            "playlist_skip": self.playlist_skip,
+            "toggle_warmup": self.toggle_warmup,
+            "toggle_tracking": self.toggle_tracking,
+        })
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
 /// One switch per main-window row, top to bottom; the head row's rating, skills and NPS each keep their own
 /// (user 2026-11-02: "group them by row").
 pub struct Display {
@@ -108,6 +223,7 @@ pub struct Ui {
     pub keep_above: bool,
     pub overlay: bool,
     pub reset_preview_rate: bool, // clear manual Rate preview when switching maps in osu!
+    pub keys_bind: Keybindings,
     pub black_bg: bool, // nothing but black between the cards: a stream's colour key
     pub details: bool,
     pub win: (f32, f32),
@@ -384,6 +500,7 @@ impl Ui {
             },
             next_action: "auto".to_string(), auto_next: v["auto_next"].as_bool().unwrap_or(true), keep_above: v["keep_above"].as_bool().unwrap_or(false), overlay: cfg!(windows) && v["overlay"].as_bool().unwrap_or(false),
             reset_preview_rate: v["reset_preview_rate"].as_bool().unwrap_or(true),
+            keys_bind: Keybindings::from_json(&v["keybindings"]),
             black_bg: v["black_bg"].as_bool().unwrap_or(false),
             details: v["details"].as_bool().unwrap_or(false),
             // the main window's cards took 34 pt of height from the timeline (2026-11-22): a size saved before them grows once
@@ -442,6 +559,7 @@ impl Ui {
         v["cards"] = json!(true);
         v["black_bg"] = json!(self.black_bg);
         v["reset_preview_rate"] = json!(self.reset_preview_rate);
+        v["keybindings"] = self.keys_bind.to_json();
         let pair = |r: &(f64, f64)| json!([r.0, r.1]);
         v["key_acc_targets"] = self.key_targets.iter().map(|(m, t)| (m.clone(), Value::Object(t.iter().map(|(k, r)| (k.to_string(), pair(r))).collect()))).collect::<serde_json::Map<_, _>>().into();
         v["skill_acc_targets"] = self.skill_targets.iter().map(|(k, r)| (k.clone(), pair(r))).collect::<serde_json::Map<_, _>>().into();

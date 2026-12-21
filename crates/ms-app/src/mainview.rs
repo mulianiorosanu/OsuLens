@@ -580,15 +580,17 @@ impl App {
 
     pub fn main_ui(&mut self, ui: &mut Ui) {
         if !ui.ctx().egui_wants_keyboard_input() {
+            let kb = &self.s.keys_bind;
+            let (k_down, k_up, k_reset, k_det, k_pl) = (
+                kb.key("rate_down"),
+                kb.key("rate_up"),
+                kb.key("rate_reset"),
+                kb.key("toggle_details"),
+                kb.key("toggle_playlist"),
+            );
             let (down, up, reset, det, pl) = ui.input(|i| {
-                let k = |key| i.key_pressed(key);
-                (
-                    k(egui::Key::OpenBracket) || k(egui::Key::Minus),
-                    k(egui::Key::CloseBracket) || k(egui::Key::Plus) || k(egui::Key::Equals),
-                    k(egui::Key::Num0) || k(egui::Key::Backspace),
-                    k(egui::Key::D),
-                    k(egui::Key::P),
-                )
+                let p = |opt: Option<egui::Key>| opt.is_some_and(|key| i.key_pressed(key));
+                (p(k_down), p(k_up), p(k_reset), p(k_det), p(k_pl))
             });
             if down || up || reset {
                 let base = self.preview_rate.unwrap_or_else(|| self.obs.rate.filter(|r| *r != 0.).unwrap_or(1.));
