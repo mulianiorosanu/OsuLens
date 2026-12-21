@@ -850,8 +850,33 @@ impl App {
                 });
             }
             ui.spacing_mut().item_spacing.y = theme::px(4.);
+            let dan_filter = self.dan_filter;
+            let mut hidden_by_dan = 0usize;
             for (i, c) in shown.iter().enumerate() {
+                let cached_reform = if c.keys == 4 {
+                    c.sha.as_deref().and_then(|sha| {
+                        let key = crate::dan_cache::make_key(sha, c.rate, "");
+                        crate::dan_cache::get(&key).and_then(|r| r.reform_isor.or(r.reform_legacy))
+                    })
+                } else {
+                    None
+                };
+                if let Some((lo, hi)) = dan_filter {
+                    let keep = cached_reform.as_ref().is_some_and(|e| {
+                        let idx = ((e.dp as isize) - 1).clamp(0, (ms_dan::estimators::DAN_ORDER.len() - 1) as isize) as usize;
+                        idx >= lo && idx <= hi
+                    });
+                    if !keep {
+                        hidden_by_dan += 1;
+                        continue;
+                    }
+                }
                 let (number, sub) = row_text(c, mode, &units);
+                let sub = if let Some(ref e) = cached_reform {
+                    format!("{} · {sub}", e.label)
+                } else {
+                    sub
+                };
                 let row_bg = self.card_bgs.get(c.sha.as_deref(), c.md5.as_deref(), c.set_id, c.installed).cloned();
                 let row = ui.scope_builder(UiBuilder::new().id_salt(i).sense(Sense::click()), |ui| {
                     ui.style_mut().interaction.selectable_labels = false; // selectable text took the hover from its row (user 2026-11-01)
@@ -902,6 +927,13 @@ impl App {
                         ui.close();
                     }
                 });
+            }
+            if hidden_by_dan > 0 {
+                ui.add_space(theme::px(6.));
+                theme::dim_small(
+                    ui,
+                    format!("{hidden_by_dan} hidden by Dan Filter (select a 4K map once to cache its dan estimate)."),
+                );
             }
         });
         let hover = ui.rect_contains_pointer(area.inner_rect);
@@ -1122,6 +1154,40 @@ impl App {
             self.clear_custom(format!("Loading 4K {}…", preset.label));
             self.sync_rec();
         }
+        // Optional 4K Reform dan-tier range filter (matches cached 4K estimates).
+        let dan_btn_label = match self.dan_filter {
+            Some((lo, hi)) if lo == hi => format!("Dan: {}", ms_dan::estimators::DAN_ORDER[lo]),
+            Some((lo, hi)) => format!("Dan: {}–{}", ms_dan::estimators::DAN_ORDER[lo], ms_dan::estimators::DAN_ORDER[hi]),
+            None => "Dan Filter".to_string(),
+        };
+        MenuButton::new(dan_btn_label)
+            .config(MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClick))
+            .ui(ui, |ui| {
+                ui.set_min_width(theme::px(170.));
+                if ui.selectable_label(self.dan_filter.is_none(), "All tiers (no filter)").clicked() {
+                    self.dan_filter = None;
+                }
+                ui.separator();
+                theme::dim_small(ui, "Quick bands (4K cached)");
+                for (lbl, lo, hi) in [
+                    ("1st–5th Dan", 0usize, 4usize),
+                    ("6th–8th Dan", 5, 7),
+                    ("9th–10th Dan", 8, 9),
+                    ("Alpha–Gamma", 10, 12),
+                    ("Delta–Kappa", 13, 19),
+                ] {
+                    if ui.selectable_label(self.dan_filter == Some((lo, hi)), lbl).clicked() {
+                        self.dan_filter = Some((lo, hi));
+                    }
+                }
+                ui.separator();
+                theme::dim_small(ui, "Single tier");
+                for (idx, &tier) in ms_dan::estimators::DAN_ORDER.iter().enumerate() {
+                    if ui.selectable_label(self.dan_filter == Some((idx, idx)), tier).clicked() {
+                        self.dan_filter = Some((idx, idx));
+                    }
+                }
+            });
         if let Some((i, mut text)) = self.open.rename.take() {
             let mut keep = true;
             egui::Window::new("Rename playlist").collapsible(false).resizable(false).show(ui.ctx(), |ui| {
