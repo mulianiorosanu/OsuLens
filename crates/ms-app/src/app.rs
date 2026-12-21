@@ -580,6 +580,9 @@ impl App {
             self.q.put(Task::Selected { path: obs.path.clone(), rate: obs.rate, mods: obs.mods.clone() });
             self.on_rec(Out::Card { c: None, note: obs.path.as_ref().map(|_| "Updating selected-map prediction…".to_string()), path: None, rate: None });
         }
+        if self.s.reset_preview_rate && obs.path != self.obs.path {
+            self.preview_rate = None;
+        }
         self.game.store(obs.source == Some("game") && obs.path.is_some(), Ordering::Relaxed);
         self.obs = obs;
         self.refresh();

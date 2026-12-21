@@ -625,6 +625,9 @@ impl App {
         changed |= theme::checkbox(ui, &mut d.nps, "NPS").changed();
         changed |= theme::checkbox(ui, &mut d.timeline, "Difficulty timeline").changed();
         changed |= theme::checkbox(ui, &mut d.status, "Status line").on_hover_text("The small line at the bottom: import and analysis progress").changed();
+        if theme::checkbox(ui, &mut self.s.reset_preview_rate, "Reset preview rate on map change").on_hover_text("Automatically return Rate preview to Live (osu!) when you select a different map.").changed() {
+            self.request_save();
+        }
         if changed {
             self.request_save();
         }

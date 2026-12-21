@@ -107,6 +107,7 @@ pub struct Ui {
     pub auto_next: bool,
     pub keep_above: bool,
     pub overlay: bool,
+    pub reset_preview_rate: bool, // clear manual Rate preview when switching maps in osu!
     pub black_bg: bool, // nothing but black between the cards: a stream's colour key
     pub details: bool,
     pub win: (f32, f32),
@@ -382,6 +383,7 @@ impl Ui {
                 skills: d["skills"].as_u64().map_or(3, |x| x as usize),
             },
             next_action: "auto".to_string(), auto_next: v["auto_next"].as_bool().unwrap_or(true), keep_above: v["keep_above"].as_bool().unwrap_or(false), overlay: cfg!(windows) && v["overlay"].as_bool().unwrap_or(false),
+            reset_preview_rate: v["reset_preview_rate"].as_bool().unwrap_or(true),
             black_bg: v["black_bg"].as_bool().unwrap_or(false),
             details: v["details"].as_bool().unwrap_or(false),
             // the main window's cards took 34 pt of height from the timeline (2026-11-22): a size saved before them grows once
@@ -439,6 +441,7 @@ impl Ui {
         v["skill_on_top"] = json!(self.skill_on_top);
         v["cards"] = json!(true);
         v["black_bg"] = json!(self.black_bg);
+        v["reset_preview_rate"] = json!(self.reset_preview_rate);
         let pair = |r: &(f64, f64)| json!([r.0, r.1]);
         v["key_acc_targets"] = self.key_targets.iter().map(|(m, t)| (m.clone(), Value::Object(t.iter().map(|(k, r)| (k.to_string(), pair(r))).collect()))).collect::<serde_json::Map<_, _>>().into();
         v["skill_acc_targets"] = self.skill_targets.iter().map(|(k, r)| (k.clone(), pair(r))).collect::<serde_json::Map<_, _>>().into();
