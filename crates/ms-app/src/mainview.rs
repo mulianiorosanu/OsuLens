@@ -652,14 +652,83 @@ impl App {
         });
     }
 
-    /// Compact card displaying every Dan-Overlay 4K dan estimate for the selected map,
-    /// plus clickable chips to open a playlist for any recognized skillset.
+    /// Card displaying selected Dan-Overlay 4K dan estimates for the selected map
+    /// (or a compact badge strip), plus optional clickable skillset playlist chips.
     fn dan_panel(&mut self, ui: &mut Ui, r: &ms_dan::DanReport) {
+        let dd = self.s.display.dan.clone();
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = px(2.);
+
+        let reform_tint = Color32::from_rgb(0x7c, 0xb8, 0xff);
+        let cel_tint = Color32::from_rgb(0xc8, 0xa8, 0xff);
+        let sig_tint = Color32::from_rgb(0xff, 0x9b, 0xa8);
+        let shoe_tint = Color32::from_rgb(0x4f, 0xd1, 0xc5);
+        let ln_tint = Color32::from_rgb(0xf6, 0xc4, 0x53);
+
+        let meta_tip = format!(
+            "Sunny SR {:.2}: Dan-Overlay's 4K star-rating estimate.\n\
+             Choke {:.1} NPS: peak 10-second sustained density — high values relative to overall density mean a harder spike/choke section.\n\
+             Family: {} ({:.0}% confidence) · Route: {}.",
+            r.sunny_sr, r.choke_10s_nps, r.family, r.family_confidence * 100., r.ln_route.to_uppercase()
+        );
+
+        if dd.compact {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(px(6.), px(4.));
+                let badge = |ui: &mut Ui, icon_key: Option<String>, short: &str, mark: &str, tint: Color32, tip: String| {
+                    crate::dan_icons::badge_with_mark(ui, icon_key.as_deref(), short, mark, tint, px(24.)).on_hover_text(tip);
+                };
+                if dd.reform_isor {
+                    if let Some(e) = &r.reform_isor {
+                        let s = e.short.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                        badge(ui, Some(format!("reform:{}", e.short)), if s.is_empty() { &e.short } else { s }, sublevel_mark(&e.sublevel), reform_tint, format!("Reform (ISOR): {} · {} (DP {:.2})", e.label, e.sublevel, e.dp));
+                    }
+                }
+                if dd.reform_legacy {
+                    if let Some(e) = &r.reform_legacy {
+                        let s = e.short.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                        badge(ui, Some(format!("reform:{}", e.short)), if s.is_empty() { &e.short } else { s }, sublevel_mark(&e.sublevel), reform_tint, format!("Reform (SR v3): {} · {} (DP {:.2})", e.label, e.sublevel, e.dp));
+                    }
+                }
+                if dd.reform_minacalc {
+                    if let Some(e) = &r.reform_minacalc {
+                        let s = e.short.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                        badge(ui, Some(format!("reform:{}", e.short)), if s.is_empty() { &e.short } else { s }, sublevel_mark(&e.sublevel), reform_tint, format!("Reform (MSD): {} · {} (DP {:.2}, {})", e.label, e.sublevel, e.dp, e.breakdown_text));
+                    }
+                }
+                if dd.celestial_isor {
+                    if let Some(e) = &r.celestial_isor {
+                        badge(ui, Some(format!("celestial:{}", e.tier)), &e.short, "", cel_tint, format!("Celestial (ISOR): {} (DP {:.2})", e.label, e.dp));
+                    }
+                }
+                if dd.celestial_legacy {
+                    if let Some(e) = &r.celestial_legacy {
+                        badge(ui, Some(format!("celestial:{}", e.tier)), &e.short, "", cel_tint, format!("Celestial (SR): {} (DP {:.2})", e.label, e.dp));
+                    }
+                }
+                if dd.signicial {
+                    if let Some(e) = &r.signicial {
+                        badge(ui, Some(format!("signicial:{}", e.stage_key)), &e.short, "", sig_tint, format!("Signicial: {} (DP {:.2})", e.label, e.dp));
+                    }
+                }
+                if dd.shoegazer {
+                    if let Some(e) = &r.shoegazer {
+                        badge(ui, Some(format!("shoegazer:{}", e.stage_key)), &e.short, "", shoe_tint, format!("Shoegazer: {} (DP {:.2})", e.label, e.dp));
+                    }
+                }
+                if dd.ln_course {
+                    if let Some(e) = &r.ln_course {
+                        badge(ui, Some(format!("ln:{}", e.stage_key)), &e.short, "", ln_tint, format!("LN Course: {} (DP {:.2})", e.label, e.dp));
+                    }
+                }
+            });
+            return;
+        }
+
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = px(6.);
-            ui.label(RichText::new("4K Dan Estimates").strong().color(ACCENT));
+            ui.label(RichText::new("4K Dan Estimates").strong().color(ACCENT))
+                .on_hover_text("Multiple community dan rulers computed from this chart. DP (Dan Points) is a continuous difficulty index where each whole step roughly corresponds to a dan tier.");
             let sub = if r.tech_subtype != "generic" {
                 format!(" · {}", r.tech_subtype.replace('_', " "))
             } else {
@@ -670,7 +739,7 @@ impl App {
                 r.sunny_sr, r.choke_10s_nps, r.family, r.family_confidence * 100., r.ln_route.to_uppercase()
             );
             ui.add(egui::Label::new(RichText::new(&meta).color(DIM).text_style(TextStyle::Small)).truncate())
-                .on_hover_text(meta);
+                .on_hover_text(meta_tip);
         });
         ui.add_space(px(2.));
 
@@ -687,164 +756,176 @@ impl App {
             });
         };
 
-        let reform_tint = Color32::from_rgb(0x7c, 0xb8, 0xff);
-        let cel_tint = Color32::from_rgb(0xc8, 0xa8, 0xff);
-        let sig_tint = Color32::from_rgb(0xff, 0x9b, 0xa8);
-        let shoe_tint = Color32::from_rgb(0x4f, 0xd1, 0xc5);
-        let ln_tint = Color32::from_rgb(0xf6, 0xc4, 0x53);
+        if dd.reform_isor {
+            if let Some(e) = &r.reform_isor {
+                let corr = if e.corrections.is_empty() { String::new() } else { format!(" · {}", e.corrections.join(", ")) };
+                let short = e.short.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                let badge_txt = if short.is_empty() { e.short.as_str() } else { short };
+                let mark = sublevel_mark(&e.sublevel);
+                row(
+                    ui,
+                    "Reform (ISOR)",
+                    Some(format!("reform:{}", e.short)),
+                    badge_txt,
+                    mark,
+                    reform_tint,
+                    format!("{} · {}", e.label, e.sublevel),
+                    format!("DP {:.2} · {} ruler", e.dp, e.ruler_used),
+                    format!("Reform (ISOR): blends star rating, 10s choke NPS, and MinaCalc MSD with pattern corrections to place the map on the Reform dan ladder.\nDP (Dan Points) is the continuous score; sublevels range Low (--) to High (++).\n\n{}{corr}", e.detail),
+                );
+            }
+        }
+        if dd.reform_legacy {
+            if let Some(e) = &r.reform_legacy {
+                let corr = if e.corrections.is_empty() { String::new() } else { format!(" · {}", e.corrections.join(", ")) };
+                let short = e.short.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                let badge_txt = if short.is_empty() { e.short.as_str() } else { short };
+                let mark = sublevel_mark(&e.sublevel);
+                row(
+                    ui,
+                    "Reform (SR v3)",
+                    Some(format!("reform:{}", e.short)),
+                    badge_txt,
+                    mark,
+                    reform_tint,
+                    format!("{} · {}", e.label, e.sublevel),
+                    format!("DP {:.2} · {} ruler", e.dp, e.ruler_used),
+                    format!("Reform (SR v3): legacy Sunny SR-based estimate with jack, stamina, and marathon adjustments.\n\n{}{corr}", e.detail),
+                );
+            }
+        }
+        if dd.reform_minacalc {
+            if let Some(e) = &r.reform_minacalc {
+                let short = e.short.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                let badge_txt = if short.is_empty() { e.short.as_str() } else { short };
+                let mark = sublevel_mark(&e.sublevel);
+                row(
+                    ui,
+                    "Reform (MSD)",
+                    Some(format!("reform:{}", e.short)),
+                    badge_txt,
+                    mark,
+                    reform_tint,
+                    format!("{} · {}", e.label, e.sublevel),
+                    format!("DP {:.2} · {}", e.dp, e.breakdown_text),
+                    format!("Reform (MSD): MinaCalc role breakdown (jack, speed, tech, stamina). The bottleneck role is the hardest individual skill holding back a pass.\n\n{} (composite: {}, bottleneck: {})", e.explanation, e.composite_dan, e.bottleneck_role),
+                );
+            } else {
+                row(
+                    ui,
+                    "Reform (MSD)",
+                    None,
+                    "—",
+                    "",
+                    DIM,
+                    "unavailable".to_string(),
+                    "msd.exe not found".to_string(),
+                    "Place msd.exe in tools/bin/ to enable MinaCalc role estimates and Ridge correction.".to_string(),
+                );
+            }
+        }
+        if dd.celestial_isor {
+            if let Some(e) = &r.celestial_isor {
+                row(
+                    ui,
+                    "Celestial (ISOR)",
+                    Some(format!("celestial:{}", e.tier)),
+                    &e.short,
+                    "",
+                    cel_tint,
+                    format!("{}{}", e.label, if e.beyond { "+" } else { "" }),
+                    format!("{} · DP {:.2} · {:.0}%", e.short, e.dp, e.confidence * 100.),
+                    "Dan Celestial (35-slot ladder) mapped from ISOR continuous DP via celestial_ruler.json.".to_string(),
+                );
+            }
+        }
+        if dd.celestial_legacy {
+            if let Some(e) = &r.celestial_legacy {
+                row(
+                    ui,
+                    "Celestial (SR)",
+                    Some(format!("celestial:{}", e.tier)),
+                    &e.short,
+                    "",
+                    cel_tint,
+                    format!("{}{}", e.label, if e.beyond { "+" } else { "" }),
+                    format!("{} · DP {:.2} · {}", e.short, e.dp, e.source),
+                    "Dan Celestial derived from Sunny SR / MSD profiles (celestial_profiles.json).".to_string(),
+                );
+            }
+        }
+        if dd.signicial {
+            if let Some(e) = &r.signicial {
+                let sub = if e.subtitle.is_empty() { String::new() } else { format!(" · {}", e.subtitle) };
+                row(
+                    ui,
+                    "Signicial",
+                    Some(format!("signicial:{}", e.stage_key)),
+                    &e.short,
+                    "",
+                    sig_tint,
+                    format!("{}{sub}", e.label),
+                    format!("{} · DP {:.2} · {:.0}%", e.short, e.dp, e.confidence * 100.),
+                    "Dan Signicial 18-stage estimate (Stage I–X + Alpha–Theta) from signicial_profiles.json.".to_string(),
+                );
+            }
+        }
+        if dd.shoegazer {
+            if let Some(e) = &r.shoegazer {
+                row(
+                    ui,
+                    "Shoegazer",
+                    Some(format!("shoegazer:{}", e.stage_key)),
+                    &e.short,
+                    "",
+                    shoe_tint,
+                    e.label.clone(),
+                    format!("DP {:.2} · {:.0}%", e.dp, e.confidence * 100.),
+                    "Dan Shoegazer 12-stage estimate (1st–10th, Luminal, Tachyon) from shoegazer_profiles.json.".to_string(),
+                );
+            }
+        }
+        if dd.ln_course {
+            if let Some(e) = &r.ln_course {
+                let tag = if r.ln_route == "ln" { "" } else { " (ref)" };
+                row(
+                    ui,
+                    "LN Course",
+                    Some(format!("ln:{}", e.stage_key)),
+                    &e.short,
+                    "",
+                    ln_tint,
+                    format!("{}{tag}", e.label),
+                    format!("{} · DP {:.2}", e.ln_family_label, e.dp),
+                    "LN Course 16-stage estimate (1st–10th, Yoake–Yokaze). '(ref)' means the map isn't primarily LN, shown for reference only.".to_string(),
+                );
+            }
+        }
 
-        if let Some(e) = &r.reform_isor {
-            let corr = if e.corrections.is_empty() { String::new() } else { format!(" · {}", e.corrections.join(", ")) };
-            let short = e.short.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-            let badge_txt = if short.is_empty() { e.short.as_str() } else { short };
-            let mark = sublevel_mark(&e.sublevel);
-            row(
-                ui,
-                "Reform (ISOR)",
-                Some(format!("reform:{}", e.short)),
-                badge_txt,
-                mark,
-                reform_tint,
-                format!("{} · {}", e.label, e.sublevel),
-                format!("DP {:.2} · {} ruler", e.dp, e.ruler_used),
-                format!("{}{corr}", e.detail),
-            );
-        }
-        if let Some(e) = &r.reform_legacy {
-            let corr = if e.corrections.is_empty() { String::new() } else { format!(" · {}", e.corrections.join(", ")) };
-            let short = e.short.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-            let badge_txt = if short.is_empty() { e.short.as_str() } else { short };
-            let mark = sublevel_mark(&e.sublevel);
-            row(
-                ui,
-                "Reform (SR v3)",
-                Some(format!("reform:{}", e.short)),
-                badge_txt,
-                mark,
-                reform_tint,
-                format!("{} · {}", e.label, e.sublevel),
-                format!("DP {:.2} · {} ruler", e.dp, e.ruler_used),
-                format!("{}{corr}", e.detail),
-            );
-        }
-        if let Some(e) = &r.reform_minacalc {
-            let short = e.short.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-            let badge_txt = if short.is_empty() { e.short.as_str() } else { short };
-            let mark = sublevel_mark(&e.sublevel);
-            row(
-                ui,
-                "Reform (MSD)",
-                Some(format!("reform:{}", e.short)),
-                badge_txt,
-                mark,
-                reform_tint,
-                format!("{} · {}", e.label, e.sublevel),
-                format!("DP {:.2} · {}", e.dp, e.breakdown_text),
-                format!("{} (composite: {}, bottleneck: {})", e.explanation, e.composite_dan, e.bottleneck_role),
-            );
-        } else {
-            row(
-                ui,
-                "Reform (MSD)",
-                None,
-                "—",
-                "",
-                DIM,
-                "unavailable".to_string(),
-                "msd.exe not found".to_string(),
-                "Place msd.exe in tools/bin/ to enable MinaCalc role estimates and Ridge correction.".to_string(),
-            );
-        }
-        if let Some(e) = &r.celestial_isor {
-            row(
-                ui,
-                "Celestial (ISOR)",
-                Some(format!("celestial:{}", e.tier)),
-                &e.short,
-                "",
-                cel_tint,
-                format!("{}{}", e.label, if e.beyond { "+" } else { "" }),
-                format!("{} · DP {:.2} · {:.0}%", e.short, e.dp, e.confidence * 100.),
-                "Dan Celestial derived from ISOR continuous DP via celestial_ruler.json".to_string(),
-            );
-        }
-        if let Some(e) = &r.celestial_legacy {
-            row(
-                ui,
-                "Celestial (SR)",
-                Some(format!("celestial:{}", e.tier)),
-                &e.short,
-                "",
-                cel_tint,
-                format!("{}{}", e.label, if e.beyond { "+" } else { "" }),
-                format!("{} · DP {:.2} · {}", e.short, e.dp, e.source),
-                "Dan Celestial derived from celestial_profiles.json".to_string(),
-            );
-        }
-        if let Some(e) = &r.signicial {
-            let sub = if e.subtitle.is_empty() { String::new() } else { format!(" · {}", e.subtitle) };
-            row(
-                ui,
-                "Signicial",
-                Some(format!("signicial:{}", e.stage_key)),
-                &e.short,
-                "",
-                sig_tint,
-                format!("{}{sub}", e.label),
-                format!("{} · DP {:.2} · {:.0}%", e.short, e.dp, e.confidence * 100.),
-                "Dan Signicial 18-stage estimate (signicial_profiles.json)".to_string(),
-            );
-        }
-        if let Some(e) = &r.shoegazer {
-            row(
-                ui,
-                "Shoegazer",
-                Some(format!("shoegazer:{}", e.stage_key)),
-                &e.short,
-                "",
-                shoe_tint,
-                e.label.clone(),
-                format!("DP {:.2} · {:.0}%", e.dp, e.confidence * 100.),
-                "Dan Shoegazer 12-stage estimate (shoegazer_profiles.json)".to_string(),
-            );
-        }
-        if let Some(e) = &r.ln_course {
-            let tag = if r.ln_route == "ln" { "" } else { " (ref)" };
-            row(
-                ui,
-                "LN Course",
-                Some(format!("ln:{}", e.stage_key)),
-                &e.short,
-                "",
-                ln_tint,
-                format!("{}{tag}", e.label),
-                format!("{} · DP {:.2}", e.ln_family_label, e.dp),
-                "LN Course 16-stage OLS estimate (ln_course_profiles.json)".to_string(),
-            );
-        }
-
-        ui.add_space(px(3.));
-        let mut open_preset = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(px(4.), px(3.));
-            theme::dim_small(ui, "Playlists:");
-            for &id in &r.recognized_skillsets {
-                if let Some(preset) = ms_dan::find_preset(id) {
-                    if ui
-                        .small_button(preset.label)
-                        .on_hover_text(format!("{} — click to open a 4K {} playlist", preset.description, preset.label))
-                        .clicked()
-                    {
-                        open_preset = Some(preset);
+        if dd.playlists {
+            ui.add_space(px(3.));
+            let mut open_preset = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(px(4.), px(3.));
+                theme::dim_small(ui, "Playlists:");
+                for &id in &r.recognized_skillsets {
+                    if let Some(preset) = ms_dan::find_preset(id) {
+                        if ui
+                            .small_button(preset.label)
+                            .on_hover_text(format!("{} — click to open a 4K {} playlist", preset.description, preset.label))
+                            .clicked()
+                        {
+                            open_preset = Some(preset);
+                        }
                     }
                 }
+            });
+            if let Some(preset) = open_preset {
+                self.s.open_skillset_playlist(&format!("4K {}", preset.label), preset.skills, 4);
+                self.s.recs_open = true;
+                self.clear_custom(format!("Loading 4K {}…", preset.label));
+                self.sync_rec();
             }
-        });
-        if let Some(preset) = open_preset {
-            self.s.open_skillset_playlist(&format!("4K {}", preset.label), preset.skills, 4);
-            self.s.recs_open = true;
-            self.clear_custom(format!("Loading 4K {}…", preset.label));
-            self.sync_rec();
         }
     }
 

@@ -591,7 +591,23 @@ impl App {
         changed |= theme::checkbox(ui, &mut d.version, "Difficulty and mapper").changed();
         changed |= theme::checkbox(ui, &mut d.info, "Keys, dan, rate, length, LN %").changed();
         changed |= theme::checkbox(ui, &mut d.o2jam, "O2Jam level (7K)").on_hover_text("Right after the dan: the map's O2Jam level at the rate you play, read off this calculator's ratings (no extra calculation). Only on maps that also read on the LN dans.").changed();
-        changed |= theme::checkbox(ui, &mut d.dan_estimates, "All 4K dan estimates").on_hover_text("Shows every Dan-Overlay 4K estimate (Reform ISOR/Legacy/MinaCalc, Celestial, Signicial, Shoegazer, LN Course) and clickable skillset playlist suggestions.").changed();
+        changed |= theme::checkbox(ui, &mut d.dan_estimates, "All 4K dan estimates").on_hover_text("Shows Dan-Overlay 4K estimates (Reform, Celestial, Signicial, Shoegazer, LN Course) and clickable skillset playlist chips.").changed();
+        if d.dan_estimates {
+            ui.indent("dan_est_opts", |ui| {
+                changed |= theme::checkbox(ui, &mut d.dan.compact, "Compact badge strip").on_hover_text("Show selected estimators as a single row of badges (useful for OBS overlays).").changed();
+                egui::CollapsingHeader::new("Visible 4K estimators").default_open(false).show(ui, |ui| {
+                    changed |= theme::checkbox(ui, &mut d.dan.reform_isor, "Reform (ISOR)").changed();
+                    changed |= theme::checkbox(ui, &mut d.dan.reform_legacy, "Reform (SR v3)").changed();
+                    changed |= theme::checkbox(ui, &mut d.dan.reform_minacalc, "Reform (MSD)").changed();
+                    changed |= theme::checkbox(ui, &mut d.dan.celestial_isor, "Celestial (ISOR)").changed();
+                    changed |= theme::checkbox(ui, &mut d.dan.celestial_legacy, "Celestial (SR)").changed();
+                    changed |= theme::checkbox(ui, &mut d.dan.signicial, "Signicial").changed();
+                    changed |= theme::checkbox(ui, &mut d.dan.shoegazer, "Shoegazer").changed();
+                    changed |= theme::checkbox(ui, &mut d.dan.ln_course, "LN Course").changed();
+                    changed |= theme::checkbox(ui, &mut d.dan.playlists, "Skillset playlist chips").changed();
+                });
+            });
+        }
         changed |= theme::checkbox(ui, &mut d.prediction, "Expected accuracy, form, PP gain").on_hover_text("Shown once you have 50 plays in the keymode. PP gain on the PP tab, or for a PP map the NPS list mixed in.").changed();
         changed |= theme::checkbox(ui, &mut d.rating, "Difficulty rating").changed();
         ui.horizontal(|ui| {

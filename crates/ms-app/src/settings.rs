@@ -24,6 +24,38 @@ pub fn mode_name(m: &str) -> &'static str {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+/// Per-estimator visibility and compact mode for the 4K Dan Estimates card.
+pub struct DanDisplay {
+    pub compact: bool,
+    pub reform_isor: bool,
+    pub reform_legacy: bool,
+    pub reform_minacalc: bool,
+    pub celestial_isor: bool,
+    pub celestial_legacy: bool,
+    pub signicial: bool,
+    pub shoegazer: bool,
+    pub ln_course: bool,
+    pub playlists: bool,
+}
+
+impl Default for DanDisplay {
+    fn default() -> Self {
+        Self {
+            compact: false,
+            reform_isor: true,
+            reform_legacy: true,
+            reform_minacalc: true,
+            celestial_isor: true,
+            celestial_legacy: true,
+            signicial: true,
+            shoegazer: true,
+            ln_course: true,
+            playlists: true,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
 /// One switch per main-window row, top to bottom; the head row's rating, skills and NPS each keep their own
 /// (user 2026-11-02: "group them by row").
 pub struct Display {
@@ -32,6 +64,7 @@ pub struct Display {
     pub info: bool, // keys, dan, rate, length, LN %
     pub o2jam: bool, // O2Jam level beside the dan (7K), off by default
     pub dan_estimates: bool, // Dan-Overlay 4K dan estimates card
+    pub dan: DanDisplay,
     pub prediction: bool, // expected accuracy, form, PP gain
     pub rating: bool,
     pub skills: usize,
@@ -319,7 +352,35 @@ impl Ui {
             strip: v["tab_strip"].as_array().map_or_else(Vec::new, |a| a.iter().filter_map(|t| ["pp", "nps", "list"].into_iter().find(|m| t.as_str() == Some(*m))).collect()),
             skills_focus: v["skills_focus"].as_f64().filter(|f| f.is_finite()).map_or(0., |f| f.clamp(FOCUS_OFF, 1.)),
             skills_mix: v.get("skills_mix").map_or(PpMix { on: false, ..PpMix::default() }, pp_mix),
-            display: Display { title: flag("title"), version: flag("version"), info: flag("info"), o2jam: d["o2jam"].as_bool().unwrap_or(false), dan_estimates: d["dan_estimates"].as_bool().unwrap_or(true), prediction: flag("prediction"), rating: flag("rating"), nps: flag("nps"), timeline: flag("timeline"), status: flag("status"), skills: d["skills"].as_u64().map_or(3, |x| x as usize) },
+            display: Display {
+                title: flag("title"),
+                version: flag("version"),
+                info: flag("info"),
+                o2jam: d["o2jam"].as_bool().unwrap_or(false),
+                dan_estimates: d["dan_estimates"].as_bool().unwrap_or(true),
+                dan: {
+                    let dd = &d["dan"];
+                    let df = |k: &str| dd[k].as_bool().unwrap_or(true);
+                    DanDisplay {
+                        compact: dd["compact"].as_bool().unwrap_or(false),
+                        reform_isor: df("reform_isor"),
+                        reform_legacy: df("reform_legacy"),
+                        reform_minacalc: df("reform_minacalc"),
+                        celestial_isor: df("celestial_isor"),
+                        celestial_legacy: df("celestial_legacy"),
+                        signicial: df("signicial"),
+                        shoegazer: df("shoegazer"),
+                        ln_course: df("ln_course"),
+                        playlists: df("playlists"),
+                    }
+                },
+                prediction: flag("prediction"),
+                rating: flag("rating"),
+                nps: flag("nps"),
+                timeline: flag("timeline"),
+                status: flag("status"),
+                skills: d["skills"].as_u64().map_or(3, |x| x as usize),
+            },
             next_action: "auto".to_string(), auto_next: v["auto_next"].as_bool().unwrap_or(true), keep_above: v["keep_above"].as_bool().unwrap_or(false), overlay: cfg!(windows) && v["overlay"].as_bool().unwrap_or(false),
             black_bg: v["black_bg"].as_bool().unwrap_or(false),
             details: v["details"].as_bool().unwrap_or(false),
@@ -367,7 +428,9 @@ impl Ui {
                "pp_mix": {"on": m.on, "every": m.every, "min_gain": m.min_gain, "chance": m.chance, "ht_chance": m.ht_chance},
                "skills_focus": self.skills_focus, "skills_mix": mix_json(&self.skills_mix), "playlist": self.playlist,
                "playlists": self.playlists.iter().map(|(n, p)| json!({"name": n, "preset": p})).collect::<Vec<_>>(), "tab_strip": self.strip,
-               "display": {"title": d.title, "version": d.version, "info": d.info, "o2jam": d.o2jam, "dan_estimates": d.dan_estimates, "prediction": d.prediction, "rating": d.rating, "nps": d.nps, "timeline": d.timeline, "status": d.status, "skills": d.skills}, "details": self.details,
+               "display": {"title": d.title, "version": d.version, "info": d.info, "o2jam": d.o2jam, "dan_estimates": d.dan_estimates,
+                   "dan": {"compact": d.dan.compact, "reform_isor": d.dan.reform_isor, "reform_legacy": d.dan.reform_legacy, "reform_minacalc": d.dan.reform_minacalc, "celestial_isor": d.dan.celestial_isor, "celestial_legacy": d.dan.celestial_legacy, "signicial": d.dan.signicial, "shoegazer": d.dan.shoegazer, "ln_course": d.dan.ln_course, "playlists": d.dan.playlists},
+                   "prediction": d.prediction, "rating": d.rating, "nps": d.nps, "timeline": d.timeline, "status": d.status, "skills": d.skills}, "details": self.details,
                "w": self.win.0, "h": self.win.1, "recs_w": self.recs_win.0, "recs_h": self.recs_win.1,
                "recs_pos": self.recs_pos.map(|p| [p.0, p.1]), "pos": self.win_pos.map(|p| [p.0, p.1]), "recs_open": self.recs_open,
                "stats_keys": self.stats_keys.map_or(json!("all"), |k| json!(k)), "stats_expanded": self.expanded.iter().map(|(k, g)| format!("{k}:{g}")).collect::<Vec<_>>(), "chart_hints": self.chart_hints});
