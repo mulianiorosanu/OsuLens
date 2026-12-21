@@ -562,6 +562,37 @@ impl App {
             theme::section(ui, "Main window shows");
             self.display_ui(ui);
         });
+        theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let entries = crate::dan_feedback::all();
+            egui::CollapsingHeader::new(format!("Dan rating feedback ({})", entries.len()))
+                .id_salt("dan_feedback_list")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(!entries.is_empty(), egui::Button::new("Copy CSV")).on_hover_text("Copy all flagged maps as CSV (map,verdict)").clicked() {
+                            self.copy(crate::dan_feedback::to_csv());
+                        }
+                        if ui.button("Open folder").on_hover_text("Open the folder containing dan_feedback.json").clicked() {
+                            if let Some(dir) = crate::dan_feedback::file_path().parent() {
+                                crate::app::open_external(&dir.to_string_lossy());
+                            }
+                        }
+                    });
+                    if entries.is_empty() {
+                        theme::dim_small(ui, "No flagged maps yet. Use Under / Fair / Over on the 4K Dan Estimates card.");
+                    } else {
+                        for (k, v) in entries {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Label::new(RichText::new(format!("{k} — {v}")).small()).truncate());
+                                if ui.small_button("×").on_hover_text("Remove").clicked() {
+                                    crate::dan_feedback::remove(&k);
+                                }
+                            });
+                        }
+                    }
+                });
+        });
         if self.debug && theme::button(ui, "Play & prediction history…").clicked() {
             self.open.history = true;
             self.q.put(Task::History(false));

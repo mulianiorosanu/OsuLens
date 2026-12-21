@@ -66,6 +66,43 @@ pub fn get(key: &str) -> Option<Verdict> {
     Verdict::from_str(guard.get(key)?)
 }
 
+pub fn file_path() -> PathBuf {
+    file()
+}
+
+pub fn all() -> Vec<(String, String)> {
+    let Ok(guard) = store().lock() else { return Vec::new() };
+    guard.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
+pub fn remove(key: &str) {
+    let Ok(mut guard) = store().lock() else { return };
+    if guard.remove(key).is_some() {
+        flush(&guard);
+    }
+}
+
+pub fn to_csv() -> String {
+    let Ok(guard) = store().lock() else { return String::new() };
+    let mut out = String::from("map,verdict\n");
+    for (k, v) in guard.iter() {
+        let escaped = k.replace('"', "\"\"");
+        out.push_str(&format!("\"{escaped}\",{v}\n"));
+    }
+    out
+}
+
+fn flush(map: &BTreeMap<String, String>) {
+    let path = file();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, json!(*map).to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
 pub fn toggle(key: String, verdict: Verdict) {
     let Ok(mut guard) = store().lock() else { return };
     if guard.get(&key).and_then(|s| Verdict::from_str(s)) == Some(verdict) {
@@ -73,12 +110,5 @@ pub fn toggle(key: String, verdict: Verdict) {
     } else {
         guard.insert(key, verdict.as_str().to_string());
     }
-    let path = file();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, json!(*guard).to_string()).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
-    }
+    flush(&guard);
 }
