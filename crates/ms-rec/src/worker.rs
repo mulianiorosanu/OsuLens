@@ -2401,7 +2401,9 @@ impl Worker {
         self.targets.insert(mode.to_string(), boxed.clone());
         self.convert_turn.fetch_add(1, Ordering::SeqCst); // a delivery still running for the previous pick stops
         // stable has no Invert mod: its Invert pick is written into the source's folder, as a convert is
-        if crate::navigation::delivers(&boxed, auto) || (boxed.invert_of.is_some() && self.shown.client == "stable") {
+        let prefetch = kv_get(&self.db, PREFETCH_WEB).and_then(|v| v.as_bool()).unwrap_or(true);
+        let allow_web_deliver = selection == "next" || prefetch || boxed.installed || boxed.convert_of.is_some();
+        if (crate::navigation::delivers(&boxed, auto) && allow_web_deliver) || (boxed.invert_of.is_some() && self.shown.client == "stable") {
             self.deliver(boxed.clone(), mode.to_string(), skipped);
         }
         if done.sent {
@@ -2419,6 +2421,7 @@ impl Worker {
         let auto = kv_get(&self.db, AUTO_DOWNLOAD).and_then(|v| v.as_bool()).unwrap_or(true);
         let prefetch = kv_get(&self.db, PREFETCH_WEB).and_then(|v| v.as_bool()).unwrap_or(true);
         if !prefetch {
+            self.ahead = None;
             return;
         }
         let stable = self.shown.client == "stable";
