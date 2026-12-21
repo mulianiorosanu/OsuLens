@@ -14,6 +14,7 @@ mod resize;
 mod settings;
 mod statsview;
 mod theme;
+mod timing_stats;
 mod viewer;
 mod watcher;
 mod windows;

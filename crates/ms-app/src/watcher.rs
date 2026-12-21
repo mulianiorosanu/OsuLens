@@ -209,7 +209,8 @@ impl Tracker {
         let played = rs["createdAt"].as_str().unwrap_or("");
         let score = json!({"sha256": rel, "rate": rate_from_mods(&rs["mods"]).0, "client": d["client"], "mods": rs["mods"]["name"].as_str().unwrap_or(""),
                            "accuracy": rs["accuracy"], "hits": rs["hits"], "rank": rs["rank"], "max_combo": rs["maxCombo"], "score": rs["score"], "played": played,
-                           "mods_list": rs["mods"]["array"]});
+                           "mods_list": rs["mods"]["array"],
+                           "hit_errors": rs.get("hitErrors").or_else(|| rs["hits"].get("hitErrors")).cloned()});
         let hits: i64 = ["geki", "300", "katu", "100", "50", "0"].iter().filter_map(|k| rs["hits"][*k].as_i64()).sum();
         if hits == 0 || timestamp(played).is_none() {
             return; // the results payload is still filling in

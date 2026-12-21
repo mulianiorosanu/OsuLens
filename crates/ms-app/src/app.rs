@@ -163,6 +163,7 @@ pub struct App {
     pub session_best_reform: Option<(String, f64)>,
     pub show_ln_layer: bool,
     pub show_jack_layer: bool,
+    pub last_timing: Option<crate::timing_stats::TimingStats>,
     pub clipboard: Option<arboard::Clipboard>,
     pub flash: Option<(String, Instant)>, // a short footer note ("Copied") and when it goes
     profile_asked: bool, // the Stats pages are built once in the background for the main window's "you" comparisons
@@ -209,7 +210,7 @@ impl App {
             obs: Obs { note: "starting…".into(), ..Obs::default() }, shown: None, pending: None, generation: 0, requested: None, live: None, card: None, card_note: None,
             views: MODES.into_iter().map(|m| (m, view())).collect(), stats: None, cleanup: Default::default(), stats_open: false, stats_wait: None, chips_open: HashSet::new(), revision: 0, selection_id: 0,
             units, result: None, result_dan: None, status_text: String::new(), delivery: None, jobs: Vec::new(), blocker: None, foot: String::new(), recs_opened: None, open: Open::default(), save_at: None, page: None, tracking, debug,
-            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., preview_rate: None, dan_filter: None, session_started: Instant::now(), session_plays: 0, session_best_ma: None, session_best_reform: None, show_ln_layer: false, show_jack_layer: false, clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
+            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., preview_rate: None, dan_filter: None, session_started: Instant::now(), session_plays: 0, session_best_ma: None, session_best_reform: None, show_ln_layer: false, show_jack_layer: false, last_timing: None, clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
         };
         app.auto_keys(true);
         if !debug && asks_profile(&app.db) {
@@ -545,6 +546,16 @@ impl App {
                     extra_line.push(fmt::Span { color: Some(crate::theme::ACCENT), ..fmt::bold(format!("≈ Reform {acc_label}")) });
                     tip.push_str(&format!("\nReform for {:.2}% acc: {acc_label} (DP {eff_dp:.2}, map base {base_label} DP {base_dp:.2})", 100. * v.acc));
                 }
+                if let Some(ref ts) = self.last_timing {
+                    if !extra_line.is_empty() {
+                        extra_line.push(fmt::plain(" · "));
+                    }
+                    extra_line.push(fmt::small(ts.summary()));
+                    tip.push_str(&format!(
+                        "\nTiming ({} hits): UR {:.1} · mean {:+.2}ms · SD {:.2}ms · early {:.0}% / late {:.0}%",
+                        ts.count, ts.ur, ts.mean_ms, ts.sd_ms, ts.early_pct, ts.late_pct
+                    ));
+                }
                 if !extra_line.is_empty() {
                     lines.push(extra_line);
                 }
@@ -606,6 +617,11 @@ impl App {
     }
 
     fn on_score(&mut self, score: Value, path: PathBuf, fresh: bool, attempt: Option<Value>) {
+        self.last_timing = score
+            .get("hit_errors")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(Value::as_f64).collect::<Vec<_>>())
+            .and_then(|v| crate::timing_stats::TimingStats::from_errors(&v));
         if !score_allowed(&self.db, &score, attempt.as_ref().filter(|_| fresh), true).unwrap_or(true) {
             self.foot = "play excluded: tracking was paused".into();
             return;
