@@ -109,8 +109,8 @@ pub fn search_text(a: &Analysis) -> String {
 impl App {
     /// Hover: a crosshair with the song time and the local difficulty; ticks at the tech passages and the peak, named
     /// when the pointer is on them.
-    fn timeline(&self, ui: &mut Ui, a: &Arc<Analysis>, height: f32) {
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    fn timeline(&mut self, ui: &mut Ui, a: &Arc<Analysis>, height: f32) {
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
         if a.timeline.is_empty() {
             return;
         }
@@ -151,6 +151,32 @@ impl App {
             p.hline(x0..=x1, rect.top(), Stroke::new(px(1.5), Color32::from_rgb(0xf6, 0xc4, 0x53).gamma_multiply(0.55)));
         }
         p.add(strip(rect, &points, theme::PURPLE));
+        let draw_overlay = |curve: &[f32], color: Color32| {
+            if curve.len() >= 2 {
+                let last = (curve.len() - 1) as f32;
+                let pts: Vec<egui::Pos2> = curve
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &v)| {
+                        egui::pos2(
+                            rect.left() + i as f32 * rect.width() / last,
+                            rect.bottom() - rect.height() * v.clamp(0.0, 1.0),
+                        )
+                    })
+                    .collect();
+                p.add(Shape::line(pts, Stroke::new(px(1.2), color)));
+            }
+        };
+        if self.show_ln_layer {
+            draw_overlay(&a.ln_curve, Color32::from_rgb(0xf6, 0xc4, 0x53).gamma_multiply(0.85));
+        }
+        if self.show_jack_layer {
+            draw_overlay(&a.jack_curve, Color32::from_rgb(0xff, 0x7b, 0x72).gamma_multiply(0.85));
+        }
+        response.context_menu(|ui| {
+            ui.checkbox(&mut self.show_ln_layer, "LN density layer");
+            ui.checkbox(&mut self.show_jack_layer, "Jack density layer");
+        });
         if let (Some(live), Some((t0, t1))) = (self.live, a.span) {
             let f = (((live - t0) / (t1 - t0).max(1.)) as f32).clamp(0., 1.);
             let x = rect.left() + rect.width() * f;
@@ -185,7 +211,16 @@ impl App {
             Some((_, name)) => name,
             None => {
                 let i = (((hover.x - rect.left()) / rect.width()).clamp(0., 1.) * n).round() as usize;
-                let base = format!("{}difficulty {:.1}", time(hover.x), ms_rec::shown::stars(a.keys, pts[i.min(pts.len() - 1)]));
+                let mut base = format!("{}difficulty {:.1}", time(hover.x), ms_rec::shown::stars(a.keys, pts[i.min(pts.len() - 1)]));
+                let frac = ((hover.x - rect.left()) / rect.width()).clamp(0., 1.);
+                if self.show_ln_layer && !a.ln_curve.is_empty() {
+                    let li = (frac * (a.ln_curve.len() - 1) as f32).round() as usize;
+                    base.push_str(&format!(" · LN {:.0}%", a.ln_curve[li.min(a.ln_curve.len() - 1)] * 100.));
+                }
+                if self.show_jack_layer && !a.jack_curve.is_empty() {
+                    let ji = (frac * (a.jack_curve.len() - 1) as f32).round() as usize;
+                    base.push_str(&format!(" · Jack {:.0}%", a.jack_curve[ji.min(a.jack_curve.len() - 1)] * 100.));
+                }
                 if let Some((x0, x1, t_start, t_end)) = crux_range {
                     if hover.x >= x0 && hover.x <= x1 {
                         let choke = a.dan_report.as_ref().map_or(String::new(), |r| format!(" · choke {:.1} NPS", r.choke_10s_nps));

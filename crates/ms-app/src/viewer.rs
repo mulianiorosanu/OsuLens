@@ -71,6 +71,38 @@ pub struct Analysis {
     pub osu_stars: Option<f64>, // official osu!mania star rating (via rosu-pp)
     pub dan_report: Option<ms_dan::DanReport>, // Dan-Overlay 4K estimates (Reform ISOR/Legacy/MinaCalc, Celestial, Signicial, Shoegazer, LN Course)
     pub dan_7k: Option<ms_dan::Dan7kEstimate>, // 7K Sunny SR estimate (sr_means_7k.json)
+    pub ln_curve: Vec<f32>, // normalized 0..=1 LN density across 120 time buckets
+    pub jack_curve: Vec<f32>, // normalized 0..=1 same-column jack density across 120 time buckets
+}
+
+fn density_curves(chart: &Chart, rate: f64) -> (Vec<f32>, Vec<f32>) {
+    const BUCKETS: usize = 120;
+    if chart.len() < 2 {
+        return (Vec::new(), Vec::new());
+    }
+    let t0 = chart.t[0];
+    let span = (chart.last_end() - t0).max(1.0);
+    let mut total = [0u32; BUCKETS];
+    let mut ln = [0u32; BUCKETS];
+    let mut jack = [0u32; BUCKETS];
+    let mut last_col_t = vec![f64::NEG_INFINITY; chart.keys.max(1)];
+    let jack_thresh = 250.0 * rate.max(0.25);
+    for i in 0..chart.len() {
+        let t = chart.t[i];
+        let col = (chart.col[i] as usize).min(last_col_t.len() - 1);
+        let b = (((t - t0) / span) * (BUCKETS as f64 - 1.0)).round().clamp(0.0, (BUCKETS - 1) as f64) as usize;
+        total[b] += 1;
+        if chart.end[i] > t + 1.0 {
+            ln[b] += 1;
+        }
+        if t - last_col_t[col] <= jack_thresh {
+            jack[b] += 1;
+        }
+        last_col_t[col] = t;
+    }
+    let ln_c = (0..BUCKETS).map(|b| if total[b] > 0 { ln[b] as f32 / total[b] as f32 } else { 0.0 }).collect();
+    let jk_c = (0..BUCKETS).map(|b| if total[b] > 0 { jack[b] as f32 / total[b] as f32 } else { 0.0 }).collect();
+    (ln_c, jk_c)
 }
 
 /// recdata.raw_nps: chord-inclusive heads over first-to-last head seconds.
@@ -171,6 +203,7 @@ pub fn analyse(path: &Path, rate: f64, mods: &str, prm: &Params) -> Result<Analy
     } else {
         None
     };
+    let (ln_curve, jack_curve) = density_curves(&chart, rate);
     Ok(Analysis {
         path: path.to_path_buf(), rate, mods: mods.to_string(), keys, overall: sc.f("overall"), press: res.fget("press_overall", sc.f("overall")), notes: res.fget("notes", 0.) as usize, ln_notes: res.fget("ln_notes", 0.), nps: raw_nps(&chart, rate), peak_nps: peak_nps(&chart, rate), bid: beatmap_id(&data),
         span: (chart.len() >= 2).then(|| (chart.t[0], chart.last_end())), timeline: res.get("timeline").map_or_else(Vec::new, Val::list_f), entries, tags: describe(&res, &prm.k).1.into_iter().filter(|t| !t.starts_with("also ")).collect(), also: ms_calc::card::also(&res),
@@ -196,6 +229,8 @@ pub fn analyse(path: &Path, rate: f64, mods: &str, prm: &Params) -> Result<Analy
             None
         },
         dan_7k,
+        ln_curve,
+        jack_curve,
     })
 }
 
