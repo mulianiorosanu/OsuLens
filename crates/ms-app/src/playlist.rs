@@ -1290,7 +1290,7 @@ impl App {
                     let text_w = (ui.available_width() - badge_room).max(theme::px(80.));
                     ui.scope(|ui| {
                         ui.set_max_width(text_w);
-                        theme::block(ui, &lines.iter().cloned().zip([1, 2]).collect::<Vec<_>>(), Some(tip));
+                        theme::block(ui, &lines.iter().enumerate().map(|(i, l)| (l.clone(), if i == 0 { 2 } else { 3 })).collect::<Vec<_>>(), Some(tip));
                     });
                     if let Some((short, badge_txt, mark)) = &dan {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

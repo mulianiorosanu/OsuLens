@@ -482,6 +482,7 @@ impl App {
                 let sigma = v.z.map_or(String::new(), |z| format!("\n{z:+.1}σ from the prediction{}", v.expected.map_or(String::new(), |e| format!(" (~{:.2}%)", 100. * e))));
                 let mut lines = fmt::result_lines(&v);
                 let mut tip = format!("{}\n{}{sigma}", v.title, v.text);
+                let mut extra_line: fmt::Line = Vec::new();
                 if let Some(st) = v.stats {
                     let total: i64 = st.iter().sum();
                     if total > 0 {
@@ -498,10 +499,7 @@ impl App {
                         } else {
                             format!("MA {ma} · FC")
                         };
-                        if let Some(last_line) = lines.last_mut() {
-                            last_line.push(fmt::plain(" · "));
-                            last_line.push(fmt::small(ma_chip));
-                        }
+                        extra_line.push(fmt::small(ma_chip));
                         tip.push_str(&format!(
                             "\nMA ratio (300g/300): {ma}\nJudgements: {} / {} / {} / {} / {} / {}",
                             st[0], st[1], st[2], st[3], st[4], st[5]
@@ -525,11 +523,14 @@ impl App {
                         ""
                     };
                     result_dan = Some((short, badge_txt, mark.to_string()));
-                    if let Some(last_line) = lines.last_mut() {
-                        last_line.push(fmt::plain(" · "));
-                        last_line.push(fmt::Span { color: Some(crate::theme::ACCENT), ..fmt::bold(format!("≈ Reform {acc_label}")) });
+                    if !extra_line.is_empty() {
+                        extra_line.push(fmt::plain(" · "));
                     }
+                    extra_line.push(fmt::Span { color: Some(crate::theme::ACCENT), ..fmt::bold(format!("≈ Reform {acc_label}")) });
                     tip.push_str(&format!("\nReform for {:.2}% acc: {acc_label} (DP {eff_dp:.2}, map base {} DP {:.2})", 100. * v.acc, base.label, base.dp));
+                }
+                if !extra_line.is_empty() {
+                    lines.push(extra_line);
                 }
                 self.result = Some((lines, tip));
                 self.result_dan = result_dan;
