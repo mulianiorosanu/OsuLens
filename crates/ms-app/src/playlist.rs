@@ -775,7 +775,7 @@ impl App {
                        fmt::pick_note(c, &self.obs, self.card.as_deref()).map(|n| format!("{n}%: you haven't learned to read this map's SV yet")), fmt::learning_note(c)]
                 .into_iter().flatten().reduce(|a, b| format!("{a}\n{b}"));
             // the current pick answers clicks like the rows under it (user 2026-11-26: no menu on it)
-            let target_bg = self.card_bgs.get(c.sha.as_deref(), c.md5.as_deref()).cloned();
+            let target_bg = self.card_bgs.get(c.sha.as_deref(), c.md5.as_deref(), c.set_id, c.installed).cloned();
             let card = ui.scope_builder(UiBuilder::new().id_salt("target").sense(Sense::click()), |ui| {
             ui.style_mut().interaction.selectable_labels = false;
             theme::card_with_bg(ui, theme::card_frame(theme::ROW_CURRENT).stroke(Stroke::new(1., CHIP_ON.gamma_multiply(0.7))), target_bg.as_ref(), |ui| {
@@ -852,7 +852,7 @@ impl App {
             ui.spacing_mut().item_spacing.y = theme::px(4.);
             for (i, c) in shown.iter().enumerate() {
                 let (number, sub) = row_text(c, mode, &units);
-                let row_bg = self.card_bgs.get(c.sha.as_deref(), c.md5.as_deref()).cloned();
+                let row_bg = self.card_bgs.get(c.sha.as_deref(), c.md5.as_deref(), c.set_id, c.installed).cloned();
                 let row = ui.scope_builder(UiBuilder::new().id_salt(i).sense(Sense::click()), |ui| {
                     ui.style_mut().interaction.selectable_labels = false; // selectable text took the hover from its row (user 2026-11-01)
                     ui.spacing_mut().item_spacing.y = theme::px(2.);
@@ -1212,7 +1212,25 @@ impl App {
             theme::card(ui, |ui| theme::dim(ui, "Press Next for a map: its title is copied to your clipboard, paste it into osu!'s song search (Ctrl+V)."));
         }
         if let Some((lines, tip)) = &self.result {
-            theme::card(ui, |ui| { ui.set_width(ui.available_width()); theme::block(ui, &lines.iter().cloned().zip([1, 2]).collect::<Vec<_>>(), Some(tip)) });
+            let reform_tint = Color32::from_rgb(0x7c, 0xb8, 0xff);
+            let dan = self.result_dan.clone();
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let badge_room = if dan.is_some() { theme::px(48.) } else { 0. };
+                    let text_w = (ui.available_width() - badge_room).max(theme::px(80.));
+                    ui.scope(|ui| {
+                        ui.set_max_width(text_w);
+                        theme::block(ui, &lines.iter().cloned().zip([1, 2]).collect::<Vec<_>>(), Some(tip));
+                    });
+                    if let Some((short, badge_txt, mark)) = &dan {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            crate::dan_icons::badge_with_mark(ui, Some(&format!("reform:{short}")), badge_txt, mark, reform_tint, theme::px(26.))
+                                .on_hover_text(tip);
+                        });
+                    }
+                });
+            });
         }
         ui.add_space(theme::px(6.));
         // More tabs than room: the strip scrolls sideways under the mouse wheel; the open tab stays (user 2026-11-06).

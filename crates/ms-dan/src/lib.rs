@@ -162,6 +162,38 @@ pub fn find_preset(id: &str) -> Option<&'static SkillsetPreset> {
     SKILLSET_PRESETS.iter().find(|p| p.id == id)
 }
 
+/// Estimate the effective Reform dan performed on a 4K map given the player's accuracy (`0.0..=1.0`).
+/// Anchored at 96.0% (the standard Reform dan pass threshold).
+pub fn reform_for_acc(base_dp: f64, acc: f64) -> (String, String, f64) {
+    let pct = (acc * 100.0).clamp(0.0, 100.0);
+    let delta = if pct >= 96.0 {
+        (pct - 96.0) * 0.18
+    } else {
+        (pct - 96.0) * 0.22
+    };
+    let eff = (base_dp + delta).clamp(1.0, 20.99);
+    let idx = ((eff as isize) - 1).clamp(0, (estimators::DAN_ORDER.len() - 1) as isize) as usize;
+    let short = estimators::DAN_ORDER[idx];
+    let frac = ((eff - eff.floor()) * 100.0).round() / 100.0;
+    let sub = if frac <= 0.20 {
+        "Low"
+    } else if frac <= 0.40 {
+        "Mid-Low"
+    } else if frac <= 0.60 {
+        "Mid"
+    } else if frac <= 0.80 {
+        "Mid-High"
+    } else {
+        "High"
+    };
+    let label = if short.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        format!("{short} Dan · {sub}")
+    } else {
+        format!("{short} · {sub}")
+    };
+    (label, short.to_string(), (eff * 100.0).round() / 100.0)
+}
+
 #[derive(Clone, Debug)]
 pub struct DanReport {
     pub sunny_sr: f64,

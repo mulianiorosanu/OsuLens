@@ -138,6 +138,7 @@ pub struct App {
     pub selection_id: u64,
     pub units: Shown,
     pub result: Option<(Vec<Line>, String)>,
+    pub result_dan: Option<(String, String, String)>, // (icon short, pill fallback, sublevel mark)
     pub status_text: String,
     pub delivery: Option<(String, String, Option<f32>, bool)>, // the pick on its way into osu!: identity, text, share, failed
     pub jobs: Vec<BgJob>, // the worker's running jobs, one line and bar each, in `Job` order
@@ -198,7 +199,7 @@ impl App {
             s, rx, list_open, mail, q, halt, play, busy, game, client_name: Arc::new(Mutex::new(client.clone())), viewer: Arc::default(), backdrop, card_bgs, db,
             obs: Obs { note: "starting…".into(), ..Obs::default() }, shown: None, pending: None, generation: 0, requested: None, live: None, card: None, card_note: None,
             views: MODES.into_iter().map(|m| (m, view())).collect(), stats: None, cleanup: Default::default(), stats_open: false, stats_wait: None, chips_open: HashSet::new(), revision: 0, selection_id: 0,
-            units, result: None, status_text: String::new(), delivery: None, jobs: Vec::new(), blocker: None, foot: String::new(), recs_opened: None, open: Open::default(), save_at: None, page: None, tracking, debug,
+            units, result: None, result_dan: None, status_text: String::new(), delivery: None, jobs: Vec::new(), blocker: None, foot: String::new(), recs_opened: None, open: Open::default(), save_at: None, page: None, tracking, debug,
             web: Default::default(), resized: None, extra: 0., extra_scale: 1., clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
         };
         app.auto_keys(true);
@@ -476,7 +477,33 @@ impl App {
                 let v: Box<Verdict> = v;
                 // The words stay on screen; the hover gives the number behind them.
                 let sigma = v.z.map_or(String::new(), |z| format!("\n{z:+.1}σ from the prediction{}", v.expected.map_or(String::new(), |e| format!(" (~{:.2}%)", 100. * e))));
-                self.result = Some((fmt::result_lines(&v), format!("{}\n{}{sigma}", v.title, v.text)));
+                let mut lines = fmt::result_lines(&v);
+                let mut tip = format!("{}\n{}{sigma}", v.title, v.text);
+                let mut result_dan = None;
+                if let Some(base) = self.analysis().and_then(|a| a.dan_report.as_ref()).and_then(|r| r.reform_isor.as_ref().or(r.reform_legacy.as_ref())) {
+                    let (acc_label, short, eff_dp) = ms_dan::reform_for_acc(base.dp, v.acc);
+                    let digits = short.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                    let badge_txt = if digits.is_empty() { short.clone() } else { digits.to_string() };
+                    let mark = if acc_label.ends_with("Low") && !acc_label.ends_with("Mid-Low") {
+                        "--"
+                    } else if acc_label.ends_with("Mid-Low") {
+                        "-"
+                    } else if acc_label.ends_with("Mid-High") {
+                        "+"
+                    } else if acc_label.ends_with("High") {
+                        "++"
+                    } else {
+                        ""
+                    };
+                    result_dan = Some((short, badge_txt, mark.to_string()));
+                    if let Some(last_line) = lines.last_mut() {
+                        last_line.push(fmt::plain(" · "));
+                        last_line.push(fmt::Span { color: Some(crate::theme::ACCENT), ..fmt::bold(format!("≈ Reform {acc_label}")) });
+                    }
+                    tip.push_str(&format!("\nReform for {:.2}% acc: {acc_label} (DP {eff_dp:.2}, map base {} DP {:.2})", 100. * v.acc, base.label, base.dp));
+                }
+                self.result = Some((lines, tip));
+                self.result_dan = result_dan;
                 for m in MODES.into_iter().filter(|m| v.targets.iter().any(|t| t == m)) {
                     self.views.get_mut(m).expect("a tab").played = true;
                 }

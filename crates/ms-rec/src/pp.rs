@@ -81,7 +81,7 @@ pub struct PpSettings {
 
 impl Default for PpSettings {
     fn default() -> Self {
-        PpSettings { min_gain: 0.01, min_chance: 0.12, ht: true, ht_chance: 0.5, ht_gain: 5., dt: true, push: 0., cooldown_days: EXPOSURE_S / 86400., top100: false }
+        PpSettings { min_gain: 1.0, min_chance: 0.12, ht: true, ht_chance: 0.5, ht_gain: 5., dt: true, push: 0., cooldown_days: EXPOSURE_S / 86400., top100: false }
     }
 }
 

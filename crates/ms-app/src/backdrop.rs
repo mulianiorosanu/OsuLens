@@ -193,12 +193,14 @@ pub struct CardBgRequest {
     pub key: String,
     pub sha: Option<String>,
     pub md5: Option<String>,
+    pub set_id: Option<i64>,
 }
 
 /// Per-card background image cache for the Playlist window, decoded off the UI thread.
 pub struct CardBgs {
     tx: Sender<CardBgRequest>,
     requested: std::collections::HashSet<String>,
+    installed_seen: std::collections::HashSet<String>,
     textures: HashMap<String, Option<TextureHandle>>,
     order: std::collections::VecDeque<String>,
 }
@@ -212,7 +214,9 @@ impl CardBgs {
                 let mut realm = Index::default();
                 let mut stable = StableIndex::default();
                 while let Ok(req) = rx.recv() {
-                    let img = find_pick(req.sha.as_deref(), req.md5.as_deref(), &mut realm, &mut stable)
+                    let found = find_pick(req.sha.as_deref(), req.md5.as_deref(), &mut realm, &mut stable)
+                        .or_else(|| req.set_id.and_then(|id| find_in_stable_songs(Some(id), None)));
+                    let img = found
                         .and_then(|p| std::fs::read(&p).or_else(|_| std::fs::read(paths::long_path(&p))).ok())
                         .and_then(|d| decode_card(&d));
                     mail.send(Msg::CardBg(req.key, img));
@@ -222,18 +226,27 @@ impl CardBgs {
         CardBgs {
             tx,
             requested: std::collections::HashSet::new(),
+            installed_seen: std::collections::HashSet::new(),
             textures: HashMap::new(),
             order: std::collections::VecDeque::new(),
         }
     }
 
-    pub fn get(&mut self, sha: Option<&str>, md5: Option<&str>) -> Option<&TextureHandle> {
+    pub fn get(&mut self, sha: Option<&str>, md5: Option<&str>, set_id: Option<i64>, installed: bool) -> Option<&TextureHandle> {
         let key = sha.or(md5)?;
+        // If a web map was just downloaded, retry its lookup once even if we previously cached None.
+        if installed && self.installed_seen.insert(key.to_string()) {
+            if self.textures.get(key).is_some_and(Option::is_none) {
+                self.textures.remove(key);
+                self.requested.remove(key);
+            }
+        }
         if !self.textures.contains_key(key) && self.requested.insert(key.to_string()) {
             let _ = self.tx.send(CardBgRequest {
                 key: key.to_string(),
                 sha: sha.map(str::to_string),
                 md5: md5.map(str::to_string),
+                set_id,
             });
         }
         self.textures.get(key).and_then(Option::as_ref)
@@ -247,6 +260,7 @@ impl CardBgs {
             if let Some(old) = self.order.pop_front() {
                 self.textures.remove(&old);
                 self.requested.remove(&old);
+                self.installed_seen.remove(&old);
             }
         }
     }
