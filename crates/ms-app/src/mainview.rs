@@ -1127,7 +1127,7 @@ impl App {
                         (crate::dan_feedback::Verdict::Overrated, "Over", "Flag as easier than estimated (saved locally)"),
                     ] {
                         let sel = cur == Some(v);
-                        if ui.selectable_label(sel, RichText::new(lbl).text_style(TextStyle::Small)).on_hover_text(tip).clicked() {
+                        if ui.add(egui::Button::new(lbl).small().selected(sel)).on_hover_text(tip).clicked() {
                             crate::dan_feedback::toggle(fb_key.clone(), v);
                         }
                     }
