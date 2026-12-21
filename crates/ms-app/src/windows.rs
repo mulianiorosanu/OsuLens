@@ -477,16 +477,21 @@ impl App {
         ui.add_space(4.);
         ui.spacing_mut().item_spacing.y = 5.;
         if self.open.web {
-            theme::card(ui, |ui| { ui.set_width(ui.available_width()); self.web_ui(ui) });
+            ScrollArea::vertical().id_salt("settings_web").auto_shrink([false, false]).show(ui, |ui| {
+                theme::card(ui, |ui| { ui.set_width(ui.available_width()); self.web_ui(ui) });
+            });
             return;
         }
         if self.open.cleanup {
             // scrolls inside the window's first size: it grew when the library had been read (user 2026-11-26)
-            ScrollArea::vertical().show(ui, |ui| theme::card(ui, |ui| { ui.set_width(ui.available_width()); self.cleanup_ui(ui) }));
+            ScrollArea::vertical().id_salt("settings_cleanup").auto_shrink([false, false]).show(ui, |ui| {
+                theme::card(ui, |ui| { ui.set_width(ui.available_width()); self.cleanup_ui(ui) });
+            });
             return;
         }
         let mut close = false;
         let selected = self.analysis().map(|a| (a.keys, a.path.clone()));
+        ScrollArea::vertical().id_salt("settings_general").auto_shrink([false, false]).show(ui, |ui| {
         theme::card(ui, |ui| {
         ui.set_width(ui.available_width());
         theme::section(ui, "Convert this map to");
@@ -562,6 +567,7 @@ impl App {
             self.q.put(Task::History(false));
             close = true;
         }
+        });
         if close {
             self.open.menu = false;
         }
