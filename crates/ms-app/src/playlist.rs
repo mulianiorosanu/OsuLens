@@ -1243,6 +1243,32 @@ impl App {
             theme::backdrop(ui, &self.backdrop.layers(&ctx), self.s.black_bg);
         }
         let enabled = self.next_enabled();
+        if !ui.ctx().egui_wants_keyboard_input() {
+            let (next_k, skip_k, warm_k, track_k) = ui.input(|i| {
+                let k = |key| i.key_pressed(key);
+                (k(egui::Key::N), k(egui::Key::S), k(egui::Key::W), k(egui::Key::T))
+            });
+            if next_k && enabled {
+                self.next();
+            }
+            if skip_k {
+                if let Some(c) = self.views[mode].target.clone() {
+                    self.snooze(c, mode);
+                }
+            }
+            if warm_k {
+                if self.views[mode].warmup {
+                    self.q.put(Task::SkipWarmup);
+                } else {
+                    self.q.put(Task::ForceWarmup);
+                }
+            }
+            if track_k {
+                if let Some(on) = self.tracking {
+                    self.tracking_toggled(!on);
+                }
+            }
+        }
         ui.horizontal(|ui| {
             let next = theme::Btn::new("Next").primary();
             let tip = if enabled { "Next pick from the open tab. A pick you haven't played is skipped: it stays away for about 12 h.".to_string() } else { self.status_lines() };

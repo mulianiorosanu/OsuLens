@@ -544,6 +544,39 @@ impl App {
     }
 
     pub fn main_ui(&mut self, ui: &mut Ui) {
+        if !ui.ctx().egui_wants_keyboard_input() {
+            let (down, up, reset, det, pl) = ui.input(|i| {
+                let k = |key| i.key_pressed(key);
+                (
+                    k(egui::Key::OpenBracket) || k(egui::Key::Minus),
+                    k(egui::Key::CloseBracket) || k(egui::Key::Plus) || k(egui::Key::Equals),
+                    k(egui::Key::Num0) || k(egui::Key::Backspace),
+                    k(egui::Key::D),
+                    k(egui::Key::P),
+                )
+            });
+            if down || up || reset {
+                let base = self.preview_rate.unwrap_or_else(|| self.obs.rate.filter(|r| *r != 0.).unwrap_or(1.));
+                let next = if reset {
+                    None
+                } else if down {
+                    Some((((base - 0.05) * 20.).round() / 20.).clamp(0.50, 2.00))
+                } else {
+                    Some((((base + 0.05) * 20.).round() / 20.).clamp(0.50, 2.00))
+                };
+                if next != self.preview_rate {
+                    self.preview_rate = next;
+                    self.refresh();
+                }
+            }
+            if det {
+                self.toggle_details(ui.ctx());
+            }
+            if pl {
+                self.s.recs_open = !self.s.recs_open;
+                self.request_save();
+            }
+        }
         ui.spacing_mut().item_spacing.y = px(2.);
         ui.horizontal(|ui| {
             if ui.add(theme::Btn::new("☰  Playlist").selected(self.s.recs_open)).on_hover_text("Show or hide the playlist window (Next, Skip, Tracking, PP/NPS/Skills lists)").clicked() {
