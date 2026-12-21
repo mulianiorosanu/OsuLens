@@ -17,7 +17,7 @@ const BAR_LABEL: f32 = 96.;  // the longest skill name
 const BAR_VALUE: f32 = 40.;  // "10.00" and its gap
 const CARD_GAP: f32 = 5.; // between the window's cards
 const CARD_PAD: f32 = 14.; // a card's own margins and outline, top and bottom
-const DAN_CARD_H: f32 = 304.; // unscaled height reserved for the 4K Dan Estimates card
+const DAN_CARD_H: f32 = 304.; // initial unscaled height estimate before first measurement
 const HEAD: f32 = 52.; // three lines of skills, or the rating badge
 const BARS_TIP: &str = "Each skill is the rating of the sections that show it, on the same scale as the overall number: a section can count toward several skills (Stream and Technical, Chordstream and Bracket); overall charges its work once. Bars: fixed 0–10, comparable across maps. Stamina is the hardest 4 minutes, a shorter map counted with rest.";
 
@@ -525,14 +525,15 @@ impl App {
         let foot = if d.status { px(22.) } else { 0. };
         let rows = analysis.as_ref().map_or(0, |a| shown_bars(a).count()) as f32;
         let show_dan = d.dan_estimates && analysis.as_ref().is_some_and(|a| a.dan_report.is_some());
-        let dan_height = if show_dan { px(DAN_CARD_H) + px(CARD_GAP) } else { 0. };
+        let dan_base = if self.dan_card_h > 0. { self.dan_card_h } else { DAN_CARD_H };
+        let dan_height = if show_dan { px(dan_base) + px(CARD_GAP) } else { 0. };
         let detail_height = if self.s.details { rows * px(BAR_ROW) + px(CARD_PAD) + px(CARD_GAP) } else { 0. };
         // Details & 4K dan card add their rows under an unchanged timeline.
         // Compute unscaled `extra_base` so `main_scale` solves `window.y / (h + extra_base)`
         // in closed form without oscillating during a manual resize drag.
         let extra_base = if analysis.is_some() || !self.s.details {
             (if self.s.details { rows * BAR_ROW + CARD_PAD + CARD_GAP } else { 0. })
-                + (if show_dan { DAN_CARD_H + CARD_GAP } else { 0. })
+                + (if show_dan { dan_base + CARD_GAP } else { 0. })
         } else if self.extra_scale > 0. {
             self.extra / self.extra_scale
         } else {
@@ -574,7 +575,15 @@ impl App {
             if show_dan {
                 if let Some(report) = &a.dan_report {
                     let report = report.clone();
-                    theme::card(ui, |ui| self.dan_panel(ui, &report));
+                    let resp = theme::card(ui, |ui| self.dan_panel(ui, &report));
+                    let s = theme::scale();
+                    if s > 0. {
+                        let measured = resp.response.rect.height() / s;
+                        if measured > 10. && (measured - self.dan_card_h).abs() > 1. {
+                            self.dan_card_h = measured;
+                            ui.ctx().request_repaint();
+                        }
+                    }
                 }
             }
             if self.s.details {
