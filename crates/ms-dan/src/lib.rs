@@ -224,13 +224,19 @@ pub struct DanReport {
     pub engine_notes: Vec<String>,
 }
 
-/// Analyze a 7K `Chart` at playback `rate` using Sunny SR and `calib/dan4k/sr_means_7k.json`.
-pub fn analyze_7k(chart: &Chart, rate: f64) -> Option<Dan7kEstimate> {
+/// Analyze a 7K `Chart` at playback `rate` using Sunny SR and `calib/dan4k/sr_means_7k.json`
+/// (selecting a skillset-specific ruler such as `tech`, `speed`, or `stream` when provided).
+pub fn analyze_7k_skill(chart: &Chart, rate: f64, skillset: Option<&str>) -> Option<Dan7kEstimate> {
     if chart.keys != 7 || chart.t.len() < 2 {
         return None;
     }
     let sunny = sunny_sr::calculate(chart, rate)?;
-    estimators::estimate_7k(sunny.sr)
+    estimators::estimate_7k_with_skillset(sunny.sr, skillset)
+}
+
+/// Analyze a 7K `Chart` at playback `rate` using Sunny SR and `calib/dan4k/sr_means_7k.json`.
+pub fn analyze_7k(chart: &Chart, rate: f64) -> Option<Dan7kEstimate> {
+    analyze_7k_skill(chart, rate, None)
 }
 
 /// Analyze a 4K `Chart` at playback `rate` and compute ALL Dan-Overlay 4K estimates.

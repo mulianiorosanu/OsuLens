@@ -155,10 +155,21 @@ pub fn analyse(path: &Path, rate: f64, mods: &str, prm: &Params) -> Result<Analy
     let sc = res.dict("scores").ok_or("no scores")?;
     let keys = chart.keys as i64;
     let names: Vec<(String, String)> = ms_calc::taxonomy::rated(chart.keys).iter().filter(|s| ms_calc::taxonomy::shown(**s)).map(|s| (s.name().to_string(), display_name(*s).to_string())).collect();
-    let entries = card_top(&res, crate::windows::MAX_SKILLS).iter().filter_map(|e| if let Val::Dict(e) = e { Some(Entry { name: text(e, "name"), rating: e.f("rating"), parts: strings(e.get("parts")), tags: strings(e.get("tags")) }) } else { None }).collect();
+    let entries: Vec<Entry> = card_top(&res, crate::windows::MAX_SKILLS).iter().filter_map(|e| if let Val::Dict(e) = e { Some(Entry { name: text(e, "name"), rating: e.f("rating"), parts: strings(e.get("parts")), tags: strings(e.get("tags")) }) } else { None }).collect();
     let tech = match res.get("tech_where") {
         Some(Val::List(l)) => l.iter().filter_map(|w| if let Val::Dict(w) = w { Some(Tech { t: w.f("t"), pattern: w.f("pattern"), rhythm: w.f("rhythm"), why: text(w, "why") }) } else { None }).collect(),
         _ => Vec::new(),
+    };
+    let dan_7k = if keys == 7 {
+        let dominant = entries.first().and_then(|e| e.parts.first()).map(|s| match s.as_str() {
+            "technical" | "rhythmtech" | "patterntech" => "tech",
+            "stream" => "stream",
+            "jumpstream" | "handstream" | "chordstream" => "speed",
+            _ => "general",
+        });
+        ms_dan::analyze_7k_skill(&chart, rate, dominant)
+    } else {
+        None
     };
     Ok(Analysis {
         path: path.to_path_buf(), rate, mods: mods.to_string(), keys, overall: sc.f("overall"), press: res.fget("press_overall", sc.f("overall")), notes: res.fget("notes", 0.) as usize, ln_notes: res.fget("ln_notes", 0.), nps: raw_nps(&chart, rate), peak_nps: peak_nps(&chart, rate), bid: beatmap_id(&data),
@@ -184,7 +195,7 @@ pub fn analyse(path: &Path, rate: f64, mods: &str, prm: &Params) -> Result<Analy
         } else {
             None
         },
-        dan_7k: if keys == 7 { ms_dan::analyze_7k(&chart, rate) } else { None },
+        dan_7k,
     })
 }
 

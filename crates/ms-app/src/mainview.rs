@@ -706,7 +706,8 @@ impl App {
                     }
                 } else if let Some(d7) = &a.dan_7k {
                     let d7 = d7.clone();
-                    let resp = theme::card(ui, |ui| self.dan_7k_panel(ui, &d7));
+                    let o2 = a.o2jam;
+                    let resp = theme::card(ui, |ui| self.dan_7k_panel(ui, &d7, o2));
                     let s = theme::scale();
                     if s > 0. {
                         let measured = resp.response.rect.height() / s;
@@ -783,16 +784,17 @@ impl App {
         });
     }
 
-    /// Compact card displaying the 7K Sunny SR dan estimate (`sr_means_7k.json`).
-    fn dan_7k_panel(&mut self, ui: &mut Ui, e: &ms_dan::Dan7kEstimate) {
+    /// Compact card displaying the 7K Sunny SR dan estimate (`sr_means_7k.json`) and optional O2Jam level.
+    fn dan_7k_panel(&mut self, ui: &mut Ui, e: &ms_dan::Dan7kEstimate, o2jam: Option<f64>) {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = px(3.);
         let tint = Color32::from_rgb(0x4f, 0xd1, 0xc5);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = px(6.);
             ui.label(RichText::new("7K Dan Estimate").strong().color(ACCENT));
-            ui.label(RichText::new(format!("SR {:.2} · {}", e.sunny_sr, e.sublevel)).color(DIM).text_style(TextStyle::Small))
-                .on_hover_text("Estimated from Sunny SR calibrated against calib/dan4k/sr_means_7k.json.");
+            let o2 = o2jam.map_or(String::new(), |lv| format!(" · O2Jam Lv.{lv:.1}"));
+            ui.label(RichText::new(format!("SR {:.2} · {} ruler{o2}", e.sunny_sr, e.ruler)).color(DIM).text_style(TextStyle::Small))
+                .on_hover_text("Estimated from Sunny SR calibrated against calib/dan4k/sr_means_7k.json (uses tech/speed/stream rulers when available).");
         });
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = px(6.);

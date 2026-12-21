@@ -1543,30 +1543,53 @@ pub struct Dan7kEstimate {
     pub tier: String,
     pub label: String,
     pub sublevel: String,
+    pub ruler: String,
     pub beyond: bool,
 }
 
-fn sr_means_7k() -> &'static Vec<f64> {
-    static TABLE: OnceLock<Vec<f64>> = OnceLock::new();
+struct SrMeans7kTable {
+    general: Vec<f64>,
+    by_skillset: HashMap<String, Vec<f64>>,
+}
+
+fn parse_7k_row(obj: Option<&serde_json::Map<String, Value>>) -> Vec<f64> {
+    DAN_7K_ORDER
+        .iter()
+        .map(|&tier| {
+            obj.and_then(|g| g.get(tier))
+                .and_then(|o| o.get("mean").or_else(|| o.get("median")))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0)
+        })
+        .collect()
+}
+
+fn sr_means_7k() -> &'static SrMeans7kTable {
+    static TABLE: OnceLock<SrMeans7kTable> = OnceLock::new();
     TABLE.get_or_init(|| {
         let v: Value = serde_json::from_str(SR_MEANS_7K_JSON).unwrap_or(Value::Null);
-        let gen = v.get("general").and_then(Value::as_object);
-        DAN_7K_ORDER
-            .iter()
-            .map(|&tier| {
-                gen.and_then(|g| g.get(tier))
-                    .and_then(|o| o.get("mean").or_else(|| o.get("median")))
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0)
-            })
-            .collect()
+        let general = parse_7k_row(v.get("general").and_then(Value::as_object));
+        let mut by_skillset = HashMap::new();
+        if let Some(sk_map) = v.get("by_skillset").and_then(Value::as_object) {
+            for (k, val) in sk_map {
+                let row = parse_7k_row(val.as_object());
+                if row.len() == DAN_7K_ORDER.len() && row.iter().all(|&x| x > 0.0) {
+                    by_skillset.insert(k.clone(), row);
+                }
+            }
+        }
+        SrMeans7kTable { general, by_skillset }
     })
 }
 
-/// Estimate a 7K chart's position on the 15-tier 7K ladder (0th–10th, Gamma, Azimuth, Zenith, Stellium)
-/// using `calib/dan4k/sr_means_7k.json` and linear interpolation between adjacent tier means.
-pub fn estimate_7k(sunny_sr: f64) -> Option<Dan7kEstimate> {
-    let means = sr_means_7k();
+/// Estimate a 7K chart's position on the 15-tier 7K ladder using `sr_means_7k.json`
+/// (`general` ruler, or a skillset-specific ruler when available for `skillset`).
+pub fn estimate_7k_with_skillset(sunny_sr: f64, skillset: Option<&str>) -> Option<Dan7kEstimate> {
+    let table = sr_means_7k();
+    let (means, ruler) = match skillset.and_then(|s| table.by_skillset.get(s).map(|r| (r, s))) {
+        Some((row, name)) => (row, name),
+        None => (&table.general, "general"),
+    };
     if means.len() < 2 || !sunny_sr.is_finite() || sunny_sr <= 0.0 {
         return None;
     }
@@ -1604,8 +1627,15 @@ pub fn estimate_7k(sunny_sr: f64) -> Option<Dan7kEstimate> {
         tier: tier.to_string(),
         label,
         sublevel,
+        ruler: ruler.to_string(),
         beyond,
     })
+}
+
+/// Estimate a 7K chart's position on the 15-tier 7K ladder (0th–10th, Gamma, Azimuth, Zenith, Stellium)
+/// using `calib/dan4k/sr_means_7k.json` and linear interpolation between adjacent tier means.
+pub fn estimate_7k(sunny_sr: f64) -> Option<Dan7kEstimate> {
+    estimate_7k_with_skillset(sunny_sr, None)
 }
 
 #[cfg(test)]
