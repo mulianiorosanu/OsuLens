@@ -1129,23 +1129,26 @@ impl App {
             self.sync_rec();
         }
         let mut chosen_preset: Option<&'static ms_dan::SkillsetPreset> = None;
+        let menu_max_h = (ui.ctx().content_rect().height() - theme::px(48.)).max(theme::px(120.));
         MenuButton::new("Dan Skillsets")
             .config(MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClick))
             .ui(ui, |ui| {
                 ui.set_min_width(theme::px(180.));
-                let groups = ["Core Family", "MSD Skillset", "Tech Subtype", "Pattern", "LN Subfamily"];
-                for (gi, group) in groups.iter().enumerate() {
-                    if gi > 0 {
-                        ui.separator();
-                    }
-                    theme::dim_small(ui, *group);
-                    for preset in ms_dan::SKILLSET_PRESETS.iter().filter(|p| p.group == *group) {
-                        if ui.button(preset.label).on_hover_text(preset.description).clicked() {
-                            chosen_preset = Some(preset);
-                            ui.close();
+                ScrollArea::vertical().id_salt("dan_skillsets_menu").max_height(menu_max_h).show(ui, |ui| {
+                    let groups = ["Core Family", "MSD Skillset", "Tech Subtype", "Pattern", "LN Subfamily"];
+                    for (gi, group) in groups.iter().enumerate() {
+                        if gi > 0 {
+                            ui.separator();
+                        }
+                        theme::dim_small(ui, *group);
+                        for preset in ms_dan::SKILLSET_PRESETS.iter().filter(|p| p.group == *group) {
+                            if ui.button(preset.label).on_hover_text(preset.description).clicked() {
+                                chosen_preset = Some(preset);
+                                ui.close();
+                            }
                         }
                     }
-                }
+                });
             });
         if let Some(preset) = chosen_preset {
             self.s.open_skillset_playlist(&format!("4K {}", preset.label), preset.skills, 4);
@@ -1164,29 +1167,31 @@ impl App {
             .config(MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClick))
             .ui(ui, |ui| {
                 ui.set_min_width(theme::px(170.));
-                if ui.selectable_label(self.dan_filter.is_none(), "All tiers (no filter)").clicked() {
-                    self.dan_filter = None;
-                }
-                ui.separator();
-                theme::dim_small(ui, "Quick bands (4K cached)");
-                for (lbl, lo, hi) in [
-                    ("1st–5th Dan", 0usize, 4usize),
-                    ("6th–8th Dan", 5, 7),
-                    ("9th–10th Dan", 8, 9),
-                    ("Alpha–Gamma", 10, 12),
-                    ("Delta–Kappa", 13, 19),
-                ] {
-                    if ui.selectable_label(self.dan_filter == Some((lo, hi)), lbl).clicked() {
-                        self.dan_filter = Some((lo, hi));
+                ScrollArea::vertical().id_salt("dan_filter_menu").max_height(menu_max_h).show(ui, |ui| {
+                    if ui.selectable_label(self.dan_filter.is_none(), "All tiers (no filter)").clicked() {
+                        self.dan_filter = None;
                     }
-                }
-                ui.separator();
-                theme::dim_small(ui, "Single tier");
-                for (idx, &tier) in ms_dan::estimators::DAN_ORDER.iter().enumerate() {
-                    if ui.selectable_label(self.dan_filter == Some((idx, idx)), tier).clicked() {
-                        self.dan_filter = Some((idx, idx));
+                    ui.separator();
+                    theme::dim_small(ui, "Quick bands (4K cached)");
+                    for (lbl, lo, hi) in [
+                        ("1st–5th Dan", 0usize, 4usize),
+                        ("6th–8th Dan", 5, 7),
+                        ("9th–10th Dan", 8, 9),
+                        ("Alpha–Gamma", 10, 12),
+                        ("Delta–Kappa", 13, 19),
+                    ] {
+                        if ui.selectable_label(self.dan_filter == Some((lo, hi)), lbl).clicked() {
+                            self.dan_filter = Some((lo, hi));
+                        }
                     }
-                }
+                    ui.separator();
+                    theme::dim_small(ui, "Single tier");
+                    for (idx, &tier) in ms_dan::estimators::DAN_ORDER.iter().enumerate() {
+                        if ui.selectable_label(self.dan_filter == Some((idx, idx)), tier).clicked() {
+                            self.dan_filter = Some((idx, idx));
+                        }
+                    }
+                });
             });
         if let Some((i, mut text)) = self.open.rename.take() {
             let mut keep = true;
