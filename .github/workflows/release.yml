@@ -72,16 +72,65 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v5
         with:
           path: artifacts
           merge-multiple: true
+      - name: Generate release notes
+        shell: bash
+        run: |
+          python3 - <<'EOF'
+          import os, re, subprocess
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          try:
+              prev = subprocess.check_output(
+                  ["git", "describe", "--tags", "--abbrev=0", "--match", "v*", f"{tag}^"],
+                  stderr=subprocess.DEVNULL,
+                  text=True,
+              ).strip()
+              rng = f"{prev}..{tag}"
+          except subprocess.CalledProcessError:
+              rng = tag
+
+          raw = subprocess.check_output(
+              ["git", "log", rng, "--no-merges", "--pretty=format:%s"],
+              text=True,
+          ).splitlines()
+
+          added, changed, fixed = [], [], []
+          for msg in (m.strip() for m in raw if m.strip()):
+              clean = re.sub(r"^(feat|add|fix|chore|refactor|docs|style|perf|ci)(\([^)]+\))?!?:\s*", "", msg, flags=re.I)
+              low = msg.lower()
+              if re.match(r"^(feat|add|added|new|implement|create|introduce)\b", low):
+                  added.append(f"- {clean}")
+              elif re.match(r"^(fix|fixed|bug|resolve|patch|correct)\b", low):
+                  fixed.append(f"- {clean}")
+              else:
+                  changed.append(f"- {clean}")
+
+          lines = [
+              "Download `DanLens.exe` (Windows) or `danlens-linux-x86_64` (Linux).",
+              "*(Windows archive `DanLens-windows-x86_64.zip` also includes `msd.exe`.)*",
+              "",
+          ]
+          for title, items in (("Added", added), ("Changed", changed), ("Fixed", fixed)):
+              if items:
+                  lines.append(f"### {title}")
+                  lines.extend(items)
+                  lines.append("")
+
+          with open("release_notes.md", "w", encoding="utf-8") as f:
+              f.write("\n".join(lines).rstrip() + "\n")
+          EOF
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
-          body: |
-            Download **DanLens.exe** / **DanLens-windows-x86_64.zip** (Windows, includes `msd.exe`) or **danlens-linux-x86_64** / **DanLens-linux-x86_64.tar.gz** (Linux).
+          generate_release_notes: false
+          body_path: release_notes.md
           files: |
             artifacts/DanLens.exe
             artifacts/DanLens-windows-x86_64.zip

@@ -1,0 +1,19 @@
+changelog:
+  categories:
+    - title: Added
+      labels:
+        - added
+        - enhancement
+        - feat
+    - title: Changed
+      labels:
+        - changed
+        - refactor
+    - title: Fixed
+      labels:
+        - fixed
+        - bug
+        - fix
+    - title: Other Changes
+      labels:
+        - "*"
