@@ -155,6 +155,7 @@ pub struct App {
     pub extra: f32, // height the details & dan card add to the window now
     pub extra_scale: f32, // the window's scale `extra` was measured at
     pub dan_card_h: f32, // last measured unscaled height of the 4K Dan Estimates card
+    pub preview_rate: Option<f64>, // optional rate override for scouting dans without changing osu! mods
     pub clipboard: Option<arboard::Clipboard>,
     pub flash: Option<(String, Instant)>, // a short footer note ("Copied") and when it goes
     profile_asked: bool, // the Stats pages are built once in the background for the main window's "you" comparisons
@@ -201,7 +202,7 @@ impl App {
             obs: Obs { note: "starting…".into(), ..Obs::default() }, shown: None, pending: None, generation: 0, requested: None, live: None, card: None, card_note: None,
             views: MODES.into_iter().map(|m| (m, view())).collect(), stats: None, cleanup: Default::default(), stats_open: false, stats_wait: None, chips_open: HashSet::new(), revision: 0, selection_id: 0,
             units, result: None, result_dan: None, status_text: String::new(), delivery: None, jobs: Vec::new(), blocker: None, foot: String::new(), recs_opened: None, open: Open::default(), save_at: None, page: None, tracking, debug,
-            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
+            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., preview_rate: None, clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
         };
         app.auto_keys(true);
         if !debug && asks_profile(&app.db) {
@@ -591,7 +592,12 @@ impl App {
 
     /// → (path, rate, rate known) for what should be on display now.
     pub fn effective(&self) -> (Option<PathBuf>, f64, bool) {
-        (self.obs.path.clone(), self.obs.rate.filter(|r| *r != 0.).unwrap_or(1.), self.obs.rate.is_some())
+        let live_rate = self.obs.rate.filter(|r| *r != 0.).unwrap_or(1.);
+        if let Some(pr) = self.preview_rate {
+            (self.obs.path.clone(), pr, true)
+        } else {
+            (self.obs.path.clone(), live_rate, self.obs.rate.is_some())
+        }
     }
 
     /// The selection's mods as the analysis takes them (`ms_calc::mods` tag): "" for the chart as written.

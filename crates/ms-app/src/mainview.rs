@@ -518,6 +518,53 @@ impl App {
             if ui.add(theme::Btn::new("Settings").selected(self.open.menu)).on_hover_text("Settings and website maps").clicked() {
                 self.open.menu = !self.open.menu;
             }
+            // Quick rate preview selector for scouting target dans without changing osu! mods.
+            let rate_label = match self.preview_rate {
+                Some(r) => format!("{r:.2}x*"),
+                None => "Rate".to_string(),
+            };
+            let mut next_rate: Option<Option<f64>> = None;
+            egui::ComboBox::from_id_salt("rate_preview")
+                .selected_text(RichText::new(&rate_label).color(if self.preview_rate.is_some() { ACCENT } else { TEXT }))
+                .width(px(62.))
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(self.preview_rate.is_none(), "Live (osu!)").clicked() {
+                        next_rate = Some(None);
+                    }
+                    ui.separator();
+                    for &r in &[0.75, 0.80, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20, 1.25, 1.30, 1.40, 1.50] {
+                        let active = self.preview_rate.is_some_and(|p| (p - r).abs() < 1e-4);
+                        if ui.selectable_label(active, format!("{r:.2}x")).clicked() {
+                            next_rate = Some(Some(r));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Preview this chart's ratings and dan estimates at another rate without changing mods in osu!.");
+            if let Some(nr) = next_rate {
+                if self.preview_rate != nr {
+                    self.preview_rate = nr;
+                    self.refresh();
+                }
+            }
+            // One-click shortcuts for the selected map (folder on stable, beatmap page on web).
+            if let Some(a) = self.analysis().cloned() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = px(3.);
+                    if let Some(bid) = a.bid {
+                        if ui.add(theme::Btn::new("↗")).on_hover_text(crate::app::BEATMAP_PAGE_TIP).clicked() {
+                            ms_rec::navigation::open_beatmap_page(bid, &self.units.client);
+                        }
+                    }
+                    if self.units.client.starts_with("stable") {
+                        if ui.add(theme::Btn::new("📁")).on_hover_text("Open the map's set folder in Songs").clicked() {
+                            if let Some(dir) = a.path.parent() {
+                                open_external(&dir.to_string_lossy());
+                            }
+                        }
+                    }
+                });
+            }
         });
         ui.add_space(theme::px(4.));
         let analysis = self.analysis().cloned();
