@@ -516,4 +516,15 @@ mod tests {
         ui.remove_playlist(0);
         assert_eq!(ui.playlists.len(), 1, "the last one stays");
     }
+
+    #[test]
+    fn dan_display_settings_round_trip() {
+        let mut ui = Ui::from_json(&json!({}));
+        assert!(ui.display.dan.reform_isor && !ui.display.dan.compact);
+        ui.display.dan.compact = true;
+        ui.display.dan.shoegazer = false;
+        ui.display.dan.playlists = false;
+        let back = Ui::from_json(&ui.to_json());
+        assert_eq!(back.display.dan, ui.display.dan);
+    }
 }

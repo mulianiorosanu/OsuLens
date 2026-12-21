@@ -1607,3 +1607,22 @@ pub fn estimate_7k(sunny_sr: f64) -> Option<Dan7kEstimate> {
         beyond,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn estimate_7k_handles_bounds_and_order() {
+        assert!(estimate_7k(0.0).is_none());
+        assert!(estimate_7k(f64::NAN).is_none());
+        let low = estimate_7k(3.7).expect("0th tier");
+        assert_eq!(low.tier, "0th");
+        assert!(!low.beyond);
+        let mid = estimate_7k(7.5).expect("mid tier");
+        assert!(mid.dp > low.dp);
+        let top = estimate_7k(12.0).expect("beyond Stellium");
+        assert_eq!(top.tier, "Stellium");
+        assert!(top.beyond);
+    }
+}

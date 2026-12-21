@@ -170,6 +170,7 @@ fn lazer_ipc(path: &std::path::Path) -> Result<(), String> {
 
 /// One IpcMessage: a little-endian i32 length (BitConverter on every lazer platform), then its JSON. lazer drops a
 /// message whose Type isn't its exact AssemblyQualifiedName, version included.
+#[cfg(unix)]
 fn ipc_frame(path: &std::path::Path, version: &str) -> Vec<u8> {
     let kind = format!("osu.Game.IPC.ArchiveImportMessage, osu.Game, Version={version}, Culture=neutral, PublicKeyToken=null");
     let json = serde_json::json!({"Type": kind, "Value": {"Path": path.to_string_lossy()}}).to_string();
@@ -179,6 +180,7 @@ fn ipc_frame(path: &std::path::Path, version: &str) -> Vec<u8> {
 }
 
 /// A .NET DLL's "Assembly Version" from its version resource (UTF-16, 4-byte aligned).
+#[cfg(unix)]
 fn assembly_version(dll: &[u8]) -> Option<String> {
     let key: Vec<u8> = "Assembly Version".encode_utf16().flat_map(u16::to_le_bytes).collect();
     let at = dll.windows(key.len()).position(|w| w == key.as_slice())? + key.len();
