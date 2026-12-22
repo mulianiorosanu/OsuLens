@@ -805,4 +805,47 @@ SliderMultiplier:1.8
         assert_eq!(primary_stream, "Stream");
         assert!(skills_stream.iter().any(|s| s.label == "Precision"));
     }
+
+    #[test]
+    fn classifies_speed_flow_aim_reading_and_length_tags() {
+        let speed_times: Vec<f64> = (0..60).map(|i| i as f64 * 62.5).collect(); // 240 BPM 1/4
+        let speed = StdReport {
+            stars: 8.2,
+            aim: 3.4,
+            speed: 5.0,
+            slider_factor: 0.96,
+            speed_difficult_strains: 24.0,
+            speed_note_count: 250.0,
+            n_circles: 500,
+            n_objects: 500,
+            cs: 4.0,
+            ar: 10.0,
+            drain_secs: 60.0,
+            bpm: BpmStats { min: 240.0, main: 240.0, max: 240.0 },
+            ..StdReport::default()
+        };
+        let (_, skills_spd, tags_spd) = classify_skills(&speed, &speed_times, 1.0);
+        assert!(skills_spd.iter().any(|s| s.label == "Speed"));
+        assert!(tags_spd.iter().any(|t| t == "TV Size"));
+        assert!(tags_spd.iter().any(|t| t == "Speed Heavy"));
+
+        let flow = StdReport {
+            stars: 7.4,
+            aim: 3.8,
+            speed: 3.7,
+            slider_factor: 0.95,
+            speed_difficult_strains: 14.0,
+            n_circles: 800,
+            n_objects: 900,
+            cs: 4.2,
+            ar: 7.8,
+            drain_secs: 300.0,
+            bpm: BpmStats { min: 180.0, main: 180.0, max: 180.0 },
+            ..StdReport::default()
+        };
+        let (_, skills_flow, tags_flow) = classify_skills(&flow, &[], 1.0);
+        assert!(skills_flow.iter().any(|s| s.label == "Flow Aim"));
+        assert!(skills_flow.iter().any(|s| s.label == "Reading"));
+        assert!(tags_flow.iter().any(|t| t == "Marathon"));
+    }
 }
