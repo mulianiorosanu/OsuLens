@@ -24,6 +24,13 @@ const SKILL_FILTERS: &[&str] = &[
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum StdTab {
+    #[default]
+    Pp,
+    Library,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum StdSort {
     #[default]
     Recent,
@@ -253,6 +260,7 @@ impl PlayedFilter {
 
 pub struct StdPlaylist {
     pub entries: Vec<StdPlaylistEntry>,
+    pub tab: StdTab,
     pub query: String,
     pub skill: String,
     pub min_sr: f64,
@@ -284,6 +292,7 @@ impl StdPlaylist {
             .unwrap_or_default();
         Self {
             entries,
+            tab: StdTab::Pp,
             query: String::new(),
             skill: "All".to_string(),
             min_sr: 0.0,
@@ -449,6 +458,73 @@ impl App {
             .analysis()
             .and_then(|a| a.std_report.as_ref().map(|r| (a.path.clone(), r.clone())));
 
+        // Mode-appropriate tab strip mirroring mania's PP / Skills / Dan Filter / Dan Skillsets strip.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = px(4.);
+            if ui
+                .add(theme::Btn::new("PP").selected(self.std_playlist.tab == StdTab::Pp))
+                .on_hover_text("Suggest osu!standard maps you can gain PP from (ranked by achievable PP relative to your best / current map)")
+                .clicked()
+            {
+                self.std_playlist.tab = StdTab::Pp;
+            }
+            if ui
+                .add(theme::Btn::new("Library").selected(self.std_playlist.tab == StdTab::Library))
+                .on_hover_text("Browse and filter your indexed osu!standard maps")
+                .clicked()
+            {
+                self.std_playlist.tab = StdTab::Library;
+            }
+            let sr_label = if self.std_playlist.min_sr <= 0.05 && self.std_playlist.max_sr >= 11.95 {
+                "Star Filter".to_string()
+            } else {
+                format!("{:.1}–{:.1}★", self.std_playlist.min_sr, self.std_playlist.max_sr)
+            };
+            ui.menu_button(sr_label, |ui| {
+                if ui
+                    .selectable_label(self.std_playlist.min_sr <= 0.05 && self.std_playlist.max_sr >= 11.95, "All Stars")
+                    .clicked()
+                {
+                    self.std_playlist.min_sr = 0.0;
+                    self.std_playlist.max_sr = 12.0;
+                    ui.close();
+                }
+                ui.separator();
+                for &(lbl, lo, hi) in &[
+                    ("1★–2★ (Normal)", 1.0, 2.0),
+                    ("2★–3★ (Hard)", 2.0, 3.0),
+                    ("3★–4★ (Hard+)", 3.0, 4.0),
+                    ("4★–5★ (Insane)", 4.0, 5.0),
+                    ("5★–6★ (Insane+)", 5.0, 6.0),
+                    ("6★–7★ (Expert)", 6.0, 7.0),
+                    ("7★–8★ (Expert+)", 7.0, 8.0),
+                    ("8★+ (Master)", 8.0, 12.0),
+                ] {
+                    let active = (self.std_playlist.min_sr - lo).abs() < 1e-2 && (self.std_playlist.max_sr - hi).abs() < 1e-2;
+                    if ui.selectable_label(active, lbl).clicked() {
+                        self.std_playlist.min_sr = lo;
+                        self.std_playlist.max_sr = hi;
+                        ui.close();
+                    }
+                }
+            });
+            let sk_label = if self.std_playlist.skill == "All" {
+                "Skillsets".to_string()
+            } else {
+                format!("Skill: {}", self.std_playlist.skill)
+            };
+            ui.menu_button(sk_label, |ui| {
+                for &sk in SKILL_FILTERS {
+                    if ui.selectable_label(self.std_playlist.skill == sk, sk).clicked() {
+                        self.std_playlist.skill = sk.to_string();
+                        self.std_playlist.tab = StdTab::Library;
+                        ui.close();
+                    }
+                }
+            });
+        });
+        ui.add_space(px(4.));
+
         ui.horizontal_wrapped(|ui| {
             let can_next = !self.std_playlist.filtered_indices().is_empty();
             let next_resp = ui
@@ -612,19 +688,62 @@ impl App {
                 });
             ui.add_space(px(3.));
         }
-        let indices: Vec<usize> = self
+        let (_, hist_best_pp, _, _) = self.std_history.summary();
+        let ref_pp = hist_best_pp
+            .or_else(|| current_std.as_ref().and_then(|(_, r)| r.pp_milestones.last().map(|m| m.total * 0.85)));
+        let ref_sr = current_std.as_ref().map(|(_, r)| r.stars);
+        let mut indices: Vec<usize> = self
             .std_playlist
             .filtered_indices()
             .into_iter()
             .filter(|&i| {
-                let played = self.std_history.best_for(&self.std_playlist.entries[i].path).is_some();
+                let e = &self.std_playlist.entries[i];
+                let pb = self.std_history.best_for(&e.path);
+                let played = pb.is_some();
                 match self.std_playlist.played_filter {
                     PlayedFilter::All => true,
                     PlayedFilter::Played => played,
                     PlayedFilter::Unplayed => !played,
                 }
             })
+            .filter(|&i| {
+                if self.std_playlist.tab != StdTab::Pp {
+                    return true;
+                }
+                let e = &self.std_playlist.entries[i];
+                // Exclude maps where the player's PB is already >= 99% of SS PP.
+                if let Some(pb_pp) = self.std_history.best_for(&e.path).and_then(|pb| pb.pp) {
+                    if e.ss_pp > 0.0 && pb_pp >= e.ss_pp * 0.99 {
+                        return false;
+                    }
+                }
+                true
+            })
             .collect();
+        if self.std_playlist.tab == StdTab::Pp {
+            // Sort farmable maps closest to achievable PP target (~98% FC estimate vs best PP / current SR).
+            let target_pp = ref_pp.unwrap_or(0.0);
+            indices.sort_by(|&a, &b| {
+                let score = |i: usize| -> f64 {
+                    let e = &self.std_playlist.entries[i];
+                    let est_98 = e.ss_pp * 0.85;
+                    if target_pp > 10.0 {
+                        let gain = est_98 - target_pp;
+                        // Prefer maps slightly above target PP (0..+35%), then below target.
+                        if gain >= -target_pp * 0.15 {
+                            -gain.abs() + if gain > 0.0 { 15.0 } else { 0.0 }
+                        } else {
+                            -1000.0 + est_98
+                        }
+                    } else if let Some(sr) = ref_sr {
+                        -(e.stars - sr).abs()
+                    } else {
+                        e.ss_pp
+                    }
+                };
+                score(b).total_cmp(&score(a))
+            });
+        }
         if self.std_playlist.entries.is_empty() {
             theme::card(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = px(4.);
@@ -680,16 +799,30 @@ impl App {
                                         ui.close();
                                     }
                                 });
-                                let meta = format!(
-                                    "{} · AR {:.1} · CS {:.1} · OD {:.1} · {:.0} BPM · {} · {:.0}pp SS",
-                                    e.primary_skill,
-                                    e.ar,
-                                    e.cs,
-                                    e.od,
-                                    e.bpm_main,
-                                    fmt::clock(e.drain_secs),
-                                    e.ss_pp
-                                );
+                                let meta = if self.std_playlist.tab == StdTab::Pp {
+                                    let est_98 = e.ss_pp * 0.85;
+                                    let gain = ref_pp
+                                        .map(|bp| {
+                                            let d = est_98 - bp;
+                                            if d >= 0.0 { format!(" · +{d:.0}pp") } else { format!(" · {d:.0}pp") }
+                                        })
+                                        .unwrap_or_default();
+                                    format!(
+                                        "{} · ~98% {:.0}pp{gain} · SS {:.0}pp · AR {:.1} · {:.0} BPM",
+                                        e.primary_skill, est_98, e.ss_pp, e.ar, e.bpm_main
+                                    )
+                                } else {
+                                    format!(
+                                        "{} · AR {:.1} · CS {:.1} · OD {:.1} · {:.0} BPM · {} · {:.0}pp SS",
+                                        e.primary_skill,
+                                        e.ar,
+                                        e.cs,
+                                        e.od,
+                                        e.bpm_main,
+                                        fmt::clock(e.drain_secs),
+                                        e.ss_pp
+                                    )
+                                };
                                 theme::dim_small(ui, meta);
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

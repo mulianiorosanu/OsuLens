@@ -1266,7 +1266,10 @@ impl App {
         } else {
             theme::backdrop(ui, &self.backdrop.layers(&ctx), self.s.black_bg);
         }
-        let enabled = self.next_enabled() && self.game_mode_filter != crate::app::GameModeFilter::Standard;
+        let show_std = self.game_mode_filter == crate::app::GameModeFilter::Standard
+            || (self.game_mode_filter == crate::app::GameModeFilter::Auto
+                && self.analysis().is_some_and(|a| a.std_report.is_some()));
+        let enabled = self.next_enabled() && !show_std;
         if !ui.ctx().egui_wants_keyboard_input() {
             let kb = &self.s.keys_bind;
             let (k_next, k_skip, k_warm, k_track) = (
@@ -1301,8 +1304,7 @@ impl App {
             }
         }
         ui.horizontal(|ui| {
-            let is_std = self.game_mode_filter == crate::app::GameModeFilter::Standard;
-            if !is_std {
+            if !show_std {
                 let next = theme::Btn::new("Next").primary();
                 let tip = if enabled { "Next pick from the open tab. A pick you haven't played is skipped: it stays away for about 12 h.".to_string() } else { self.status_lines() };
                 let r = ui.add_enabled(enabled, next).on_hover_text(format!("{tip}\nRight-click: skip this pick for 12 h."));
@@ -1350,7 +1352,7 @@ impl App {
             });
         });
         ui.add_space(theme::px(6.));
-        if self.game_mode_filter == crate::app::GameModeFilter::Standard {
+        if show_std {
             self.std_playlist_ui(ui);
             return;
         }
