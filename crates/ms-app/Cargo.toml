@@ -1,6 +1,6 @@
 [package]
 name = "ms-app"
-version = "1.23.0"
+version = "2.0.0"
 edition = "2021"
 
 [[bin]]
