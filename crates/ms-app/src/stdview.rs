@@ -22,23 +22,36 @@ impl App {
         self.std_title_card(ui, a, rep);
 
         // Hero rating + effective stats + strain timeline card.
-        theme::card(ui, |ui| {
+        let hero = theme::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = px(4.);
             self.std_head(ui, rep);
             self.std_stats_row(ui, rep);
 
-            if self.s.display.timeline && !rep.timeline.is_empty() {
+            if !self.std_compact && self.s.display.timeline && !rep.timeline.is_empty() {
                 let reserved = foot + px(165.);
                 let height = (ui.available_height() - reserved).clamp(px(48.), px(120.));
                 self.std_timeline(ui, rep, height);
             }
         });
+        hero.response.context_menu(|ui| {
+            ui.checkbox(&mut self.std_compact, "Compact mode (OBS)");
+            ui.separator();
+            ui.checkbox(&mut self.s.display.timeline, "Strain timeline");
+            ui.checkbox(&mut self.std_show_breakdown, "Difficulty Breakdown");
+            ui.checkbox(&mut self.std_show_pp, "FC PP Milestones");
+        });
 
-        // Difficulty breakdown & skillset chips card.
-        self.std_breakdown_card(ui, rep);
+        if !self.std_compact {
+            // Difficulty breakdown & skillset chips card.
+            if self.std_show_breakdown {
+                self.std_breakdown_card(ui, rep);
+            }
 
-        // PP milestones card.
-        self.std_pp_card(ui, rep);
+            // PP milestones card.
+            if self.std_show_pp {
+                self.std_pp_card(ui, rep);
+            }
+        }
 
         // Post-play result card (when a standard play on this map has finished).
         if let Some(res) = self.std_result.clone().filter(|r| r.path == a.path) {
