@@ -637,14 +637,15 @@ impl App {
         }
         ui.spacing_mut().item_spacing.y = px(2.);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = px(4.);
+            ui.spacing_mut().item_spacing.x = px(3.);
             ui.spacing_mut().item_spacing.y = px(3.);
-            if ui.add(theme::Btn::new("☰  Playlist").selected(self.s.recs_open)).on_hover_text("Show or hide the playlist window (Next, Skip, Tracking, PP/NPS/Skills lists)").clicked() {
+            ui.spacing_mut().button_padding.x = px(5.);
+            if ui.add(theme::Btn::new("☰ Playlist").selected(self.s.recs_open)).on_hover_text("Show or hide the playlist window (Next, Skip, Tracking, PP/NPS/Skills lists)").clicked() {
                 self.s.recs_open = !self.s.recs_open;
                 self.request_save();
             }
             // Next to Playlist, not beside the NPS where it read as part of it (user 2026-11-02).
-            if ui.add(theme::Btn::new(if self.s.details { "▴  Details" } else { "▾  Details" }).selected(self.s.details)).on_hover_text("Skill details: one bar per skill the map has").clicked() {
+            if ui.add(theme::Btn::new(if self.s.details { "▴ Details" } else { "▾ Details" }).selected(self.s.details)).on_hover_text("Skill details: one bar per skill the map has").clicked() {
                 self.toggle_details(ui.ctx());
             }
             // Beside Details, by name (user 2026-11-21: "get rid of the '...' button and add a \"Settings\" button").
@@ -735,18 +736,29 @@ impl App {
         let d = self.s.display.clone();
         let foot = if d.status { px(22.) } else { 0. };
         let rows = analysis.as_ref().map_or(0, |a| shown_bars(a).count()) as f32;
+        let is_std_shown = self.game_mode_filter != crate::app::GameModeFilter::Mania
+            && analysis.as_ref().is_some_and(|a| a.std_report.is_some());
         let show_dan = d.dan_estimates
             && self.game_mode_filter != crate::app::GameModeFilter::Standard
             && analysis.as_ref().is_some_and(|a| a.std_report.is_none() && (a.dan_report.is_some() || a.dan_7k.is_some()));
         let dan_base = if self.dan_card_h > 0. { self.dan_card_h.clamp(120., 360.) } else { DAN_CARD_H };
         let dan_height = if show_dan { px(dan_base) + px(CARD_GAP) } else { 0. };
-        let detail_height = if self.s.details { rows * px(BAR_ROW) + px(CARD_PAD) + px(CARD_GAP) } else { 0. };
-        // Details & 4K dan card add their rows under an unchanged timeline.
+        let detail_height = if self.s.details && !is_std_shown { rows * px(BAR_ROW) + px(CARD_PAD) + px(CARD_GAP) } else { 0. };
+        let std_extra_base = if is_std_shown && !self.s.display.std.compact {
+            let has_res = analysis.as_ref().is_some_and(|a| self.std_result.as_ref().is_some_and(|r| r.path == a.path));
+            (if self.s.display.std.show_breakdown { 132. + CARD_GAP } else { 0. })
+                + (if self.s.display.std.show_pp { 96. + CARD_GAP } else { 0. })
+                + (if has_res { 104. + CARD_GAP } else { 0. })
+        } else {
+            0.
+        };
+        // Details, 4K dan card, and osu!standard cards add their height under an unchanged base window.
         // Compute unscaled `extra_base` so `main_scale` solves `window.y / (h + extra_base)`
         // in closed form without oscillating during a manual resize drag.
         let extra_base = if analysis.is_some() || !self.s.details {
-            (if self.s.details { rows * BAR_ROW + CARD_PAD + CARD_GAP } else { 0. })
+            (if self.s.details && !is_std_shown { rows * BAR_ROW + CARD_PAD + CARD_GAP } else { 0. })
                 + (if show_dan { dan_base + CARD_GAP } else { 0. })
+                + std_extra_base
         } else if self.extra_scale > 0. {
             self.extra / self.extra_scale
         } else {
@@ -758,7 +770,7 @@ impl App {
             (self.extra, self.extra_scale) = (extra, theme::scale());
             let (w, h) = self.s.win;
             let max_h = ui.ctx().input(|i| i.viewport().monitor_size.map_or(760., |m| (m.y * 0.85).clamp(480., 760.)));
-            let base_h = if show_dan { h.clamp(220., 360.) } else { h.clamp(220., max_h) };
+            let base_h = if show_dan || is_std_shown { h.clamp(220., 340.) } else { h.clamp(220., max_h) };
             let target_h = (base_h + extra).min(max_h);
             self.resized = Some((w, target_h));
             crate::resize::inner(ui.ctx(), "OsuLens", Vec2::new(w, target_h));
