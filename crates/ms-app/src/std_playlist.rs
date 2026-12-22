@@ -1187,7 +1187,11 @@ impl App {
         ui.add_space(px(5.));
         let (total_plays, best_pp, avg_acc, avg_ur) = self.std_history.summary();
         if total_plays > 0 {
+            let mins = self.session_started.elapsed().as_secs() / 60;
             let mut parts = vec![format!("Plays: {total_plays}")];
+            if mins > 0 {
+                parts.push(format!("{mins}m"));
+            }
             if let Some(bp) = self.std_history.session_best_pp {
                 parts.push(format!("Session best: {bp:.0}pp"));
             }
