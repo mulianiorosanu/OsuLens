@@ -518,6 +518,51 @@ impl App {
                 parts.push(format!("UR {u:.1}"));
             }
             theme::dim_small(ui, parts.join(" · "));
+            egui::CollapsingHeader::new(RichText::new("Recent plays").color(DIM).size(theme::small()))
+                .id_salt("std-recent-plays")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = px(2.);
+                    for r in self.std_history.records.iter().rev().take(12) {
+                        let label = self
+                            .std_playlist
+                            .entries
+                            .iter()
+                            .find(|e| e.path == r.path)
+                            .map(|e| format!("{} [{}]", e.title, e.version))
+                            .unwrap_or_else(|| {
+                                r.path
+                                    .file_stem()
+                                    .map(|s| s.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| "?".to_string())
+                            });
+                        let rc = match r.rank.as_str() {
+                            "SS" | "X" | "SSH" | "XH" => Color32::from_rgb(0xfb, 0xbf, 0x24),
+                            "S" | "SH" => Color32::from_rgb(0x60, 0xa5, 0xfa),
+                            "A" => Color32::from_rgb(0x4a, 0xde, 0x80),
+                            "B" => Color32::from_rgb(0x38, 0xbd, 0xf8),
+                            _ => TEXT,
+                        };
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = px(6.);
+                            ui.label(RichText::new(&r.rank).strong().color(rc).size(theme::small()));
+                            ui.add(egui::Label::new(RichText::new(&label).color(TEXT).size(theme::small())).truncate());
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if let Some(pp) = r.pp {
+                                    ui.label(RichText::new(format!("{pp:.0}pp")).strong().color(ACCENT).size(theme::small()));
+                                }
+                                let mut meta = format!("{:.2}% · {}x/{}x", r.accuracy, r.combo, r.max_combo);
+                                if !r.mods.is_empty() {
+                                    meta = format!("{} · {meta}", r.mods);
+                                }
+                                if let Some(ur) = r.ur {
+                                    meta.push_str(&format!(" · UR {ur:.0}"));
+                                }
+                                theme::dim_small(ui, meta);
+                            });
+                        });
+                    }
+                });
             ui.add_space(px(3.));
         }
         let indices = self.std_playlist.filtered_indices();
