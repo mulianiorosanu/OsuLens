@@ -195,6 +195,7 @@ pub struct App {
     pub last_timing: Option<crate::timing_stats::TimingStats>,
     pub std_result: Option<StdResult>,
     pub std_playlist: crate::std_playlist::StdPlaylist,
+    pub std_history: crate::std_playlist::StdHistory,
     pub game_mode_filter: GameModeFilter,
     pub clipboard: Option<arboard::Clipboard>,
     pub flash: Option<(String, Instant)>, // a short footer note ("Copied") and when it goes
@@ -242,7 +243,7 @@ impl App {
             obs: Obs { note: "starting…".into(), ..Obs::default() }, shown: None, pending: None, generation: 0, requested: None, live: None, card: None, card_note: None,
             views: MODES.into_iter().map(|m| (m, view())).collect(), stats: None, cleanup: Default::default(), stats_open: false, stats_wait: None, chips_open: HashSet::new(), revision: 0, selection_id: 0,
             units, result: None, result_dan: None, status_text: String::new(), delivery: None, jobs: Vec::new(), blocker: None, foot: String::new(), recs_opened: None, open: Open::default(), save_at: None, page: None, tracking, debug,
-            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., preview_rate: None, dan_filter: None, session_started: Instant::now(), session_plays: 0, session_best_ma: None, session_best_reform: None, show_ln_layer: false, show_jack_layer: false, last_timing: None, std_result: None, std_playlist: crate::std_playlist::StdPlaylist::load(), game_mode_filter: GameModeFilter::Auto, clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
+            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., preview_rate: None, dan_filter: None, session_started: Instant::now(), session_plays: 0, session_best_ma: None, session_best_reform: None, show_ln_layer: false, show_jack_layer: false, last_timing: None, std_result: None, std_playlist: crate::std_playlist::StdPlaylist::load(), std_history: crate::std_playlist::StdHistory::load(), game_mode_filter: GameModeFilter::Auto, clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
         };
         app.auto_keys(true);
         if !debug && asks_profile(&app.db) {
@@ -957,6 +958,7 @@ impl App {
                 Msg::Rec(o) => self.on_rec(o),
                 Msg::Analysed(d) => self.on_analysed(d),
                 Msg::StdPlay(res) => {
+                    self.std_history.record(&res);
                     if self.std_result.as_ref().is_some_and(|cur| cur.path == res.path && cur.combo == res.combo && cur.n300 == res.n300 && cur.n_miss == res.n_miss) {
                         self.std_result = Some(res);
                         self.overlay_update();

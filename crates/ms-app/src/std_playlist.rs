@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 const FILE_NAME: &str = "std_playlist.json";
+const HISTORY_FILE_NAME: &str = "std_history.json";
+const HISTORY_LIMIT: usize = 500;
 const SKILL_FILTERS: &[&str] = &[
     "All",
     "Aim / Jump",
@@ -125,6 +127,87 @@ impl StdPlaylistEntry {
             || self.version.to_ascii_lowercase().contains(&q)
             || self.creator.to_ascii_lowercase().contains(&q)
             || self.primary_skill.to_ascii_lowercase().contains(&q)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StdScoreRecord {
+    pub path: PathBuf,
+    pub rank: String,
+    pub mods: String,
+    pub accuracy: f64,
+    pub combo: u32,
+    pub max_combo: u32,
+    pub n_miss: u32,
+    pub pp: Option<f64>,
+    pub fc_pp: Option<f64>,
+    pub ur: Option<f64>,
+    pub played_at: i64,
+}
+
+#[derive(Default)]
+pub struct StdHistory {
+    pub records: Vec<StdScoreRecord>,
+    pub session_plays: u32,
+    pub session_best_pp: Option<f64>,
+}
+
+fn history_path() -> PathBuf {
+    ms_data::paths::cache().join(HISTORY_FILE_NAME)
+}
+
+impl StdHistory {
+    pub fn load() -> Self {
+        let records: Vec<StdScoreRecord> = std::fs::read_to_string(history_path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        Self { records, session_plays: 0, session_best_pp: None }
+    }
+
+    pub fn record(&mut self, res: &crate::app::StdResult) {
+        let pp = res.play_pp.as_ref().map(|p| p.pp);
+        let fc_pp = res.play_pp.as_ref().map(|p| p.fc_pp);
+        self.session_plays = self.session_plays.saturating_add(1);
+        if let Some(v) = pp {
+            self.session_best_pp = Some(self.session_best_pp.map_or(v, |cur| cur.max(v)));
+        }
+        self.records.push(StdScoreRecord {
+            path: res.path.clone(),
+            rank: res.rank.clone(),
+            mods: res.mods.clone(),
+            accuracy: res.accuracy,
+            combo: res.combo,
+            max_combo: res.max_combo,
+            n_miss: res.n_miss,
+            pp,
+            fc_pp,
+            ur: res.ur,
+            played_at: ms_data::store::now() as i64,
+        });
+        if self.records.len() > HISTORY_LIMIT {
+            let excess = self.records.len() - HISTORY_LIMIT;
+            self.records.drain(0..excess);
+        }
+        let p = history_path();
+        if let Some(parent) = p.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&self.records) {
+            let _ = std::fs::write(&p, json);
+        }
+    }
+
+    pub fn summary(&self) -> (usize, Option<f64>, Option<f64>, Option<f64>) {
+        let n = self.records.len();
+        if n == 0 {
+            return (0, None, None, None);
+        }
+        let best_pp = self.records.iter().filter_map(|r| r.pp).reduce(f64::max);
+        let avg_acc = Some(self.records.iter().map(|r| r.accuracy).sum::<f64>() / n as f64);
+        let ur_vals: Vec<f64> = self.records.iter().filter_map(|r| r.ur).collect();
+        let avg_ur = (!ur_vals.is_empty()).then(|| ur_vals.iter().sum::<f64>() / ur_vals.len() as f64);
+        (n, best_pp, avg_acc, avg_ur)
     }
 }
 
@@ -341,6 +424,24 @@ impl App {
             });
 
         ui.add_space(px(5.));
+        let (total_plays, best_pp, avg_acc, avg_ur) = self.std_history.summary();
+        if total_plays > 0 {
+            let mut parts = vec![format!("Plays: {total_plays}")];
+            if let Some(bp) = self.std_history.session_best_pp {
+                parts.push(format!("Session best: {bp:.0}pp"));
+            }
+            if let Some(p) = best_pp {
+                parts.push(format!("All-time best: {p:.0}pp"));
+            }
+            if let Some(a) = avg_acc {
+                parts.push(format!("Avg {a:.2}%"));
+            }
+            if let Some(u) = avg_ur {
+                parts.push(format!("UR {u:.1}"));
+            }
+            theme::dim_small(ui, parts.join(" · "));
+            ui.add_space(px(3.));
+        }
         let indices = self.std_playlist.filtered_indices();
         if self.std_playlist.entries.is_empty() {
             theme::card(ui, |ui| {
