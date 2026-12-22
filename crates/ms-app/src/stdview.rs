@@ -195,6 +195,32 @@ impl App {
         let peak_x = rect.left() + peak_idx as f32 * rect.width() / n;
         p.vline(peak_x, (rect.bottom() - px(6.))..=rect.bottom(), Stroke::new(px(2.), ACCENT));
 
+        // Live playback progress playhead, elapsed tint, and remaining time.
+        if let (Some(live), Some((t0, t1))) = (self.live, rep.span) {
+            let f = (((live - t0) / (t1 - t0).max(1.0)) as f32).clamp(0.0, 1.0);
+            let x = rect.left() + rect.width() * f;
+            let done_rect = egui::Rect::from_min_max(rect.min, egui::pos2(x, rect.bottom()));
+            p.rect_filled(done_rect, px(4.), ACCENT.gamma_multiply(0.10));
+            p.vline(x, rect.y_range(), Stroke::new(px(1.5), TEXT.gamma_multiply(0.85)));
+            if !pts.is_empty() {
+                let fi = f * n;
+                let i0 = (fi.floor() as usize).min(pts.len() - 1);
+                let i1 = (i0 + 1).min(pts.len() - 1);
+                let frac_i = (fi - i0 as f32).clamp(0.0, 1.0) as f64;
+                let v = pts[i0] + (pts[i1] - pts[i0]) * frac_i;
+                let y = rect.bottom() - rect.height() * (v / top).clamp(0.0, 1.0) as f32;
+                p.circle(egui::pos2(x, y), px(3.5), TEXT, Stroke::new(px(1.5), ACCENT));
+            }
+            let left_secs = (t1 - live.max(t0)).max(0.0) / 1000.0 / rep.rate;
+            p.text(
+                egui::pos2(rect.left() + px(4.), rect.top() + px(2.)),
+                egui::Align2::LEFT_TOP,
+                fmt::clock(left_secs),
+                FontId::proportional(theme::small() * 0.9),
+                TEXT.gamma_multiply(0.9),
+            );
+        }
+
         // Legend in top-right corner.
         let legend = format!("Aim {:.0}% · Speed {:.0}%", rep.aim_share * 100.0, (1.0 - rep.aim_share) * 100.0);
         p.text(
