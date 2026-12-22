@@ -1,4 +1,4 @@
-# DanLens Project Conventions
+# OsuLens Project Conventions
 
 ## Commit Messages
 Use **Conventional Commits** for all commit messages and suggested commits in this repository:

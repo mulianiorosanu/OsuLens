@@ -281,6 +281,7 @@ fn classify_skills(r: &StdReport, times: &[f64], rate: f64) -> (String, Vec<Skil
     let speed_note_ratio = r.speed_note_count / obj_total;
 
     // Estimate fraction of consecutive hitobjects spaced <= 1/4 beat at main BPM (burst/stream indicator).
+    // `r.bpm.main` is already rate-adjusted, so multiplying by `rate` converts back to raw chart time (`times`).
     let mut fast_gaps = 0usize;
     let mut gap_count = 0usize;
     let stream_gap_ms = if r.bpm.main > 10.0 {
@@ -311,27 +312,32 @@ fn classify_skills(r: &StdReport, times: &[f64], rate: f64) -> (String, Vec<Skil
     let jump_score = (aim_ratio * 1.15) * if r.slider_factor > 0.96 { 1.05 } else { 0.92 };
     push(&mut skills, "Aim / Jump", jump_score);
 
-    // Stream vs Speed vs Finger Control
+    // Stream vs Speed vs Burst / Finger Control
     let stream_score = (speed_ratio * 0.75 + fast_frac * 0.65)
         * if r.speed_difficult_strains > 8.0 { 1.1 } else { 0.85 };
-    if fast_frac >= 0.12 && r.bpm.main >= 165.0 {
+    if fast_frac >= 0.14 && r.bpm.main >= 165.0 && speed_ratio >= 0.38 {
         push(&mut skills, "Stream", stream_score);
     }
     if r.bpm.main >= 210.0 && (speed_ratio >= 0.42 || speed_note_ratio >= 0.18) {
         push(&mut skills, "Speed", (r.bpm.main - 185.0) / 80.0 * 0.7 + speed_ratio * 0.5);
     }
-    if r.speed_difficult_strains > 0.0 && fast_frac >= 0.08 && fast_frac < 0.35 && r.bpm.main >= 150.0 {
-        push(&mut skills, "Burst / FC", 0.4 + (1.0 - r.slider_factor) * 0.8 + speed_ratio * 0.35);
+    if r.speed_difficult_strains > 2.0
+        && speed_ratio >= 0.38
+        && fast_frac >= 0.08
+        && fast_frac < 0.35
+        && r.bpm.main >= 150.0
+    {
+        push(&mut skills, "Burst / FC", 0.38 + (1.0 - r.slider_factor) * 0.75 + speed_ratio * 0.35);
     }
 
     // Tech / Slider Tech
-    let tech_score = (1.0 - r.slider_factor) * 3.8 + slider_ratio * 0.35 + (r.aim_difficult_sliders / 8.0).min(0.45);
-    if tech_score >= 0.35 || r.slider_factor < 0.93 {
+    let tech_score = (1.0 - r.slider_factor) * 3.6 + slider_ratio * 0.32 + (r.aim_difficult_sliders / 8.0).min(0.45);
+    if tech_score >= 0.40 || r.slider_factor < 0.92 {
         push(&mut skills, "Tech / Slider", tech_score);
     }
 
     // Flow Aim (high aim + high stream/speed strains)
-    if aim_ratio >= 0.44 && speed_ratio >= 0.42 && fast_frac >= 0.15 {
+    if aim_ratio >= 0.44 && speed_ratio >= 0.42 && (fast_frac >= 0.15 || r.speed_difficult_strains >= 6.0) {
         push(&mut skills, "Flow Aim", (aim_ratio + speed_ratio) * 0.5 + fast_frac * 0.4);
     }
 

@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=DanLens
-GenericName=osu!mania Skillset Viewer
-Comment=Skillset difficulty of the selected map, and what to play next
+Name=OsuLens
+GenericName=osu! Difficulty & Skillset Viewer
+Comment=Difficulty and skillset analysis for osu!standard and osu!mania, plus practice playlists
 Exec="{exe}"
 Icon={icon}
 Terminal=false
 Categories=Game;
-Keywords=osu;mania;skillset;difficulty;lazer;
+Keywords=osu;standard;mania;skillset;difficulty;lazer;
 StartupNotify=true
-StartupWMClass=danlens
+StartupWMClass=osulens

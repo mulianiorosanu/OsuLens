@@ -1,4 +1,4 @@
-# DanLens
+# OsuLens
 
 > **Warning:** As opposed to ManiaScope, I am only using and testing this on Windows and osu!stable. If you happen to use it on Lazer and/or Linux and happen to find anything wrong, tell me or open an issue.
 
@@ -12,7 +12,7 @@ Supports both **osu!stable** and **osu!lazer**.
 
 ### All 4K Dan Estimates Calculated & Displayed Together
 
-For every selected 4K beatmap, DanLens runs the new pure-Rust `ms-dan` crate on a background thread and displays **every** estimate simultaneously in the **4K Dan Estimates** card:
+For every selected 4K beatmap, OsuLens runs the pure-Rust `ms-dan` crate on a background thread and displays **every** estimate simultaneously in the **4K Dan Estimates** card:
 
 | Estimator            | Source / Ruler                 | Details                                                                                                                                                          |
 | -------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -56,7 +56,7 @@ For every selected 4K beatmap, DanLens runs the new pure-Rust `ms-dan` crate on 
 ## Project Layout
 
 ```text
-DanLens/
+OsuLens/
 ├── calib/
 │   ├── dan4k/          # 4K dan calibration JSONs ported from Dan-Overlay
 │   └── ...            # ManiaScope calibration files
@@ -98,7 +98,7 @@ cargo run -p ms-app --manifest-path Cargo.toml
 cargo build --release -p ms-app --manifest-path Cargo.toml
 ```
 
-The compiled binary is written to `target/release/danlens.exe` (Windows) or `target/release/danlens` (Linux).
+The compiled binary is written to `target/release/osulens.exe` (Windows) or `target/release/osulens` (Linux).
 
 ### MinaCalc (`msd.exe` / `msd`)
 
@@ -109,17 +109,17 @@ The compiled binary is written to `target/release/danlens.exe` (Windows) or `tar
 ## Known Notes & Limitations
 
 - `calib/dan4k/rice_model.json` (`e4_v1` 2.4 MB Smooth C1 Band-Adaptive MoE bundle — 2-seed GBDT + Matérn-3/2 SVR + L1-RKHS + ISOR-Phys96 v2a, 450+ engineered features) is included in the repository for a dedicated future port; `ms-dan`'s ISOR path currently runs the full triangulation + `lin_base` + top-scale gate + dual-band RBF Ridge + transition entropy + P2 head + Gaussian anchors stack.
-- `DanLens` calculates Dan-Overlay estimates for **4K** charts and a Sunny SR tier estimate (`sr_means_7k.json`) for **7K** charts. Other keymodes use ManiaScope's built-in rating and dan displays.
+- `OsuLens` calculates Dan-Overlay estimates for **4K** charts and a Sunny SR tier estimate (`sr_means_7k.json`) for **7K** charts. Other keymodes use ManiaScope's built-in rating and dan displays.
 - On osu!stable, newly added maps enter playlists after osu! closes and rewrites `osu!.db`; selecting them live works immediately.
 
 ---
 
 ## Credits & License
 
-DanLens builds on two open-source projects — please see [LICENSE](LICENSE) and [NOTICE](NOTICE) for full details:
+OsuLens builds on two open-source projects — please see [LICENSE](LICENSE) and [NOTICE](NOTICE) for full details:
 
 - **[ManiaScope](https://github.com/robby250/maniascope)** by `robby250` — base Rust client, UI, recommender, and calculator (MIT; `crates/ms-osumem` is LGPL-3.0, ported from [tosu](https://github.com/tosuapp/tosu)).
 - **[Dan-Overlay](https://github.com/acarranzao1a-png/Dan-Overlay)** by `acarranzao1a-png` — 4K dan estimation algorithms, calibration JSONs (`calib/dan4k/`), badge images (`crates/ms-app/assets/dans/`), and optional `msd.exe`.
 - **[rosu-pp](https://github.com/MaxOhn/rosu-pp)** — official osu!mania star rating calculation.
 - **[Torosu](https://github.com/Manolo-dl/Torosu)** — keymode conversion (`crates/ms-convert`, MIT).
-- `osu!` and `osu!lazer` are trademarks of ppy Pty Ltd. DanLens is an unaffiliated third-party tool.
+- `osu!` and `osu!lazer` are trademarks of ppy Pty Ltd. OsuLens is an unaffiliated third-party tool.

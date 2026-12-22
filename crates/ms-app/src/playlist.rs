@@ -1266,7 +1266,7 @@ impl App {
         } else {
             theme::backdrop(ui, &self.backdrop.layers(&ctx), self.s.black_bg);
         }
-        let enabled = self.next_enabled();
+        let enabled = self.next_enabled() && self.game_mode_filter != crate::app::GameModeFilter::Standard;
         if !ui.ctx().egui_wants_keyboard_input() {
             let kb = &self.s.keys_bind;
             let (k_next, k_skip, k_warm, k_track) = (
@@ -1341,9 +1341,38 @@ impl App {
                 if ui.add(theme::Btn::new("Stats").selected(self.stats_open)).clicked() {
                     self.set_stats(!self.stats_open);
                 }
+                use crate::app::GameModeFilter;
+                let (m_label, m_tip) = match self.game_mode_filter {
+                    GameModeFilter::Auto => ("Auto", "Mode: Auto-switch. Click to filter to osu!standard."),
+                    GameModeFilter::Standard => ("std", "Mode: osu!standard. Click to switch to osu!mania."),
+                    GameModeFilter::Mania => ("mania", "Mode: osu!mania. Click to return to Auto-switch."),
+                };
+                if ui.add(theme::Btn::new(m_label).selected(self.game_mode_filter != GameModeFilter::Auto)).on_hover_text(m_tip).clicked() {
+                    self.game_mode_filter = match self.game_mode_filter {
+                        GameModeFilter::Auto => GameModeFilter::Standard,
+                        GameModeFilter::Standard => GameModeFilter::Mania,
+                        GameModeFilter::Mania => GameModeFilter::Auto,
+                    };
+                }
             });
         });
         ui.add_space(theme::px(6.));
+        if self.game_mode_filter == crate::app::GameModeFilter::Standard {
+            theme::card(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = theme::px(4.);
+                ui.label(RichText::new("osu!standard playlists coming soon").strong().color(theme::TEXT));
+                theme::dim(ui, "The recommender catalog, webmap crawler, and calibration database currently index osu!mania charts only, so standard scores never pollute mania ratings.");
+                ui.horizontal(|ui| {
+                    if theme::button(ui, "Switch to Mania").clicked() {
+                        self.game_mode_filter = crate::app::GameModeFilter::Mania;
+                    }
+                    if theme::button(ui, "Return to Auto").clicked() {
+                        self.game_mode_filter = crate::app::GameModeFilter::Auto;
+                    }
+                });
+            });
+            return;
+        }
         // The selected map lives in the main window only (user 2026-11-02: "too much repeating information").
         if self.views[mode].target.is_none() {
             theme::card(ui, |ui| theme::dim(ui, "Press Next for a map: its title is copied to your clipboard, paste it into osu!'s song search (Ctrl+V)."));

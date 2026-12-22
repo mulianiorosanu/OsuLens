@@ -148,29 +148,75 @@ impl App {
     }
 
     fn std_timeline(&self, ui: &mut Ui, rep: &StdReport, height: f32) {
-        let (rect, _resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
         let p = ui.painter_at(rect.expand(px(2.)));
         p.rect_filled(rect, px(4.), Color32::from_black_alpha(60));
+
+        let pts = &rep.timeline;
+        let top = (pts.iter().copied().fold(0.0f64, f64::max) * 1.05).max(1e-9);
+        let n = pts.len().saturating_sub(1).max(1) as f32;
+
+        // Highlight the hardest 10-second crux window (real time at current rate).
+        let crux_range = rep.span.and_then(|(t0, t1)| {
+            let span_ms = (t1 - t0).max(1.0);
+            let win_ms = 10_000.0 * rep.rate;
+            if span_ms <= win_ms * 1.2 || pts.len() < 4 {
+                return None;
+            }
+            let win_pts = ((win_ms / span_ms) * pts.len() as f64).round().max(1.0) as usize;
+            if win_pts >= pts.len() {
+                return None;
+            }
+            let mut sum: f64 = pts[..win_pts].iter().sum();
+            let mut best = (0usize, sum);
+            for i in 1..=(pts.len() - win_pts) {
+                sum += pts[i + win_pts - 1] - pts[i - 1];
+                if sum > best.1 {
+                    best = (i, sum);
+                }
+            }
+            let x0 = rect.left() + best.0 as f32 * rect.width() / n;
+            let x1 = rect.left() + (best.0 + win_pts - 1) as f32 * rect.width() / n;
+            let t_start = t0 + span_ms * (best.0 as f64 / n as f64);
+            let t_end = t0 + span_ms * ((best.0 + win_pts - 1) as f64 / n as f64);
+            Some((x0, x1, t_start, t_end))
+        });
+        if let Some((x0, x1, _, _)) = crux_range {
+            let band = egui::Rect::from_min_max(egui::pos2(x0, rect.top()), egui::pos2(x1, rect.bottom()));
+            p.rect_filled(band, 0.0, Color32::from_rgb(0xf6, 0xc4, 0x53).gamma_multiply(0.10));
+            p.hline(
+                x0..=x1,
+                rect.top(),
+                Stroke::new(px(1.5), Color32::from_rgb(0xf6, 0xc4, 0x53).gamma_multiply(0.55)),
+            );
+        }
 
         let draw_curve = |curve: &[f32], color: Color32, width: f32| {
             if curve.len() < 2 {
                 return;
             }
-            let n = (curve.len() - 1) as f32;
-            let pts: Vec<egui::Pos2> = curve
+            let last = (curve.len() - 1) as f32;
+            let c_pts: Vec<egui::Pos2> = curve
                 .iter()
                 .enumerate()
                 .map(|(i, &v)| {
-                    let x = rect.left() + i as f32 * rect.width() / n;
+                    let x = rect.left() + i as f32 * rect.width() / last;
                     let y = rect.bottom() - rect.height() * v.clamp(0.0, 1.0);
                     egui::pos2(x, y)
                 })
                 .collect();
-            p.add(Shape::line(pts, Stroke::new(px(width), color)));
+            p.add(Shape::line(c_pts, Stroke::new(px(width), color)));
         };
 
         draw_curve(&rep.aim_curve, AIM_COLOR.gamma_multiply(0.9), 1.6);
         draw_curve(&rep.speed_curve, SPEED_COLOR.gamma_multiply(0.9), 1.6);
+
+        // Peak marker tick along the bottom edge.
+        let peak_idx = (0..pts.len())
+            .max_by(|&i, &j| pts[i].total_cmp(&pts[j]))
+            .unwrap_or(0);
+        let peak_x = rect.left() + peak_idx as f32 * rect.width() / n;
+        p.vline(peak_x, (rect.bottom() - px(6.))..=rect.bottom(), Stroke::new(px(2.), ACCENT));
 
         // Legend in top-right corner.
         let legend = format!("Aim {:.0}% · Speed {:.0}%", rep.aim_share * 100.0, (1.0 - rep.aim_share) * 100.0);
@@ -181,6 +227,49 @@ impl App {
             FontId::proportional(theme::small() * 0.9),
             DIM,
         );
+
+        let Some(hover) = response.hover_pos() else { return };
+        p.vline(hover.x, rect.y_range(), Stroke::new(1.0, TEXT.gamma_multiply(0.5)));
+
+        let frac = ((hover.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        let time_prefix = rep.span.map_or(String::new(), |(t0, t1)| {
+            let ms = t0 + (t1 - t0) * frac as f64;
+            format!("{} · ", fmt::clock(ms / 1000.0 / rep.rate))
+        });
+
+        let sample = |curve: &[f32]| -> Option<f32> {
+            if curve.is_empty() {
+                return None;
+            }
+            let i = (frac * (curve.len() - 1) as f32).round() as usize;
+            Some(curve[i.min(curve.len() - 1)] * 100.0)
+        };
+        let mut lines = Vec::new();
+        if (peak_x - hover.x).abs() <= px(4.) {
+            let pct = (pts.get(peak_idx).copied().unwrap_or(0.0) / top * 100.0).clamp(0.0, 100.0);
+            lines.push(format!("Peak · {time_prefix}strain {pct:.0}%"));
+        } else {
+            let ti = (frac * n).round() as usize;
+            let pct = (pts.get(ti.min(pts.len().saturating_sub(1))).copied().unwrap_or(0.0) / top * 100.0).clamp(0.0, 100.0);
+            let mut line = format!("{time_prefix}strain {pct:.0}%");
+            if let Some(a_pct) = sample(&rep.aim_curve) {
+                line.push_str(&format!(" · Aim {a_pct:.0}%"));
+            }
+            if let Some(s_pct) = sample(&rep.speed_curve) {
+                line.push_str(&format!(" · Speed {s_pct:.0}%"));
+            }
+            lines.push(line);
+        }
+        if let Some((x0, x1, t_start, t_end)) = crux_range {
+            if hover.x >= x0 && hover.x <= x1 {
+                lines.push(format!(
+                    "Hardest 10s crux: {}–{}",
+                    fmt::clock(t_start / 1000.0 / rep.rate),
+                    fmt::clock(t_end / 1000.0 / rep.rate)
+                ));
+            }
+        }
+        response.on_hover_text_at_pointer(lines.join("\n"));
     }
 
     fn std_breakdown_card(&self, ui: &mut Ui, rep: &StdReport) {
