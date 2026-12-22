@@ -1303,10 +1303,13 @@ impl App {
                     });
                 });
                 ui.horizontal(|ui| {
+                    let eff_bpm = if active_mod == "DT" { e.bpm_main * 1.5 } else { e.bpm_main };
+                    let eff_len = if active_mod == "DT" { e.drain_secs / 1.5 } else { e.drain_secs };
+                    let mod_prefix = if active_mod != "NM" { format!("{active_mod} · ") } else { String::new() };
                     let meta = if self.std_playlist.tab == StdTab::Pp {
-                        format!("{} · AR {:.1} · {:.0} BPM", e.primary_skill, e.ar, e.bpm_main)
+                        format!("{mod_prefix}{} · AR {:.1} · {:.0} BPM", e.primary_skill, e.ar, eff_bpm)
                     } else {
-                        format!("{} · AR {:.1} · CS {:.1} · {:.0} BPM · {}", e.primary_skill, e.ar, e.cs, e.bpm_main, fmt::clock(e.drain_secs))
+                        format!("{mod_prefix}{} · AR {:.1} · CS {:.1} · {:.0} BPM · {}", e.primary_skill, e.ar, e.cs, eff_bpm, fmt::clock(eff_len))
                     };
                     theme::dim_small(ui, meta);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1416,10 +1419,13 @@ impl App {
                             });
                             // Row 2: metadata on left, PB / mods / Web / × right-aligned.
                             ui.horizontal(|ui| {
+                                let eff_bpm = if active_mod == "DT" { e.bpm_main * 1.5 } else { e.bpm_main };
+                                let eff_len = if active_mod == "DT" { e.drain_secs / 1.5 } else { e.drain_secs };
+                                let mod_prefix = if active_mod != "NM" { format!("{active_mod} · ") } else { String::new() };
                                 let meta = if self.std_playlist.tab == StdTab::Pp {
-                                    format!("{} · AR {:.1} · {:.0} BPM", e.primary_skill, e.ar, e.bpm_main)
+                                    format!("{mod_prefix}{} · AR {:.1} · {:.0} BPM", e.primary_skill, e.ar, eff_bpm)
                                 } else {
-                                    format!("{} · AR {:.1} · CS {:.1} · {:.0} BPM · {}", e.primary_skill, e.ar, e.cs, e.bpm_main, fmt::clock(e.drain_secs))
+                                    format!("{mod_prefix}{} · AR {:.1} · CS {:.1} · {:.0} BPM · {}", e.primary_skill, e.ar, e.cs, eff_bpm, fmt::clock(eff_len))
                                 };
                                 theme::dim_small(ui, meta);
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
