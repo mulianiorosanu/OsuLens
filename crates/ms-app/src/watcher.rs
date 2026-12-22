@@ -66,20 +66,7 @@ pub struct Tracker {
 }
 
 fn file_is_supported(path: &Path) -> bool {
-    let Ok(b) = std::fs::read(path) else { return false };
-    let text = String::from_utf8_lossy(&b);
-    let mut mode: Option<&str> = None;
-    for l in text.lines() {
-        let t = l.trim();
-        if let Some(m) = t.strip_prefix("Mode:") {
-            mode = Some(m.trim());
-            break;
-        }
-        if t.starts_with('[') && t != "[General]" && !t.is_empty() {
-            break;
-        }
-    }
-    matches!(mode, None | Some("0") | Some("3"))
+    matches!(ms_std::read_osu_mode(path), Some(0 | 3))
 }
 
 impl Tracker {

@@ -1,0 +1,425 @@
+//! Isolated osu!standard playlist store & view.
+//! Stored in `<cache>/std_playlist.json` so standard maps never pollute mania's recommender DB.
+use crate::app::App;
+use crate::fmt;
+use crate::theme::{self, px, ACCENT, DIM, TEXT};
+use eframe::egui::{self, Align, Color32, Layout, RichText, ScrollArea, Sense, Stroke};
+use ms_std::StdReport;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+const FILE_NAME: &str = "std_playlist.json";
+const SKILL_FILTERS: &[&str] = &[
+    "All",
+    "Aim / Jump",
+    "Stream",
+    "Speed",
+    "Burst / FC",
+    "Tech / Slider",
+    "Flow Aim",
+    "Precision",
+    "Reading",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum StdSort {
+    #[default]
+    Recent,
+    Stars,
+    Bpm,
+    Pp,
+    Title,
+}
+
+impl StdSort {
+    pub fn label(self) -> &'static str {
+        match self {
+            StdSort::Recent => "Recent",
+            StdSort::Stars => "Stars",
+            StdSort::Bpm => "BPM",
+            StdSort::Pp => "SS PP",
+            StdSort::Title => "Title",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            StdSort::Recent => StdSort::Stars,
+            StdSort::Stars => StdSort::Bpm,
+            StdSort::Bpm => StdSort::Pp,
+            StdSort::Pp => StdSort::Title,
+            StdSort::Title => StdSort::Recent,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StdPlaylistEntry {
+    pub path: PathBuf,
+    pub title: String,
+    pub artist: String,
+    pub version: String,
+    pub creator: String,
+    pub bid: Option<i64>,
+    pub rate: f64,
+    pub mods: String,
+    pub stars: f64,
+    pub ar: f64,
+    pub cs: f64,
+    pub od: f64,
+    pub bpm_main: f64,
+    pub drain_secs: f64,
+    pub aim_share: f64,
+    pub ss_pp: f64,
+    pub primary_skill: String,
+    pub skills: Vec<String>,
+    pub added_at: i64,
+}
+
+impl StdPlaylistEntry {
+    pub fn from_report(path: PathBuf, rep: &StdReport) -> Self {
+        let ss_pp = rep.pp_milestones.last().map_or(0.0, |m| m.total);
+        Self {
+            path,
+            title: rep.title.clone(),
+            artist: rep.artist.clone(),
+            version: rep.version.clone(),
+            creator: rep.creator.clone(),
+            bid: rep.bid,
+            rate: rep.rate,
+            mods: rep.mods.clone(),
+            stars: rep.stars,
+            ar: rep.ar,
+            cs: rep.cs,
+            od: rep.od,
+            bpm_main: rep.bpm.main,
+            drain_secs: rep.drain_secs,
+            aim_share: rep.aim_share,
+            ss_pp,
+            primary_skill: rep.primary_skill.clone(),
+            skills: rep.skills.iter().map(|s| s.label.clone()).collect(),
+            added_at: ms_data::store::now() as i64,
+        }
+    }
+
+    pub fn search_text(&self) -> String {
+        format!("{} - {} [{}]", self.artist, self.title, self.version)
+    }
+
+    fn matches(&self, query: &str, skill: &str, min_sr: f64, max_sr: f64) -> bool {
+        if self.stars < min_sr || self.stars > max_sr {
+            return false;
+        }
+        if skill != "All"
+            && self.primary_skill != skill
+            && !self.skills.iter().any(|s| s == skill)
+        {
+            return false;
+        }
+        if query.is_empty() {
+            return true;
+        }
+        let q = query.to_ascii_lowercase();
+        self.title.to_ascii_lowercase().contains(&q)
+            || self.artist.to_ascii_lowercase().contains(&q)
+            || self.version.to_ascii_lowercase().contains(&q)
+            || self.creator.to_ascii_lowercase().contains(&q)
+            || self.primary_skill.to_ascii_lowercase().contains(&q)
+    }
+}
+
+pub struct StdPlaylist {
+    pub entries: Vec<StdPlaylistEntry>,
+    pub query: String,
+    pub skill: String,
+    pub min_sr: f64,
+    pub max_sr: f64,
+    pub sort: StdSort,
+    pub last_picked: Option<PathBuf>,
+    dirty: bool,
+}
+
+impl Default for StdPlaylist {
+    fn default() -> Self {
+        Self::load()
+    }
+}
+
+fn store_path() -> PathBuf {
+    ms_data::paths::cache().join(FILE_NAME)
+}
+
+impl StdPlaylist {
+    pub fn load() -> Self {
+        let entries: Vec<StdPlaylistEntry> = std::fs::read_to_string(store_path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        Self {
+            entries,
+            query: String::new(),
+            skill: "All".to_string(),
+            min_sr: 0.0,
+            max_sr: 12.0,
+            sort: StdSort::Recent,
+            last_picked: None,
+            dirty: false,
+        }
+    }
+
+    pub fn save_if_dirty(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        let p = store_path();
+        if let Some(parent) = p.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(&self.entries) {
+            if std::fs::write(&p, json).is_ok() {
+                self.dirty = false;
+            }
+        }
+    }
+
+    /// Insert or update an entry for `(path, mods, rate)`. Returns true if changed.
+    pub fn record(&mut self, path: PathBuf, rep: &StdReport) -> bool {
+        let next = StdPlaylistEntry::from_report(path.clone(), rep);
+        if let Some(existing) = self.entries.iter_mut().find(|e| e.path == path) {
+            if (existing.rate - next.rate).abs() < 1e-3
+                && existing.mods == next.mods
+                && (existing.stars - next.stars).abs() < 1e-3
+            {
+                existing.added_at = next.added_at;
+                self.dirty = true;
+                return false;
+            }
+            *existing = next;
+        } else {
+            self.entries.push(next);
+        }
+        self.dirty = true;
+        self.save_if_dirty();
+        true
+    }
+
+    pub fn remove(&mut self, path: &PathBuf) {
+        let before = self.entries.len();
+        self.entries.retain(|e| &e.path != path);
+        if self.entries.len() != before {
+            self.dirty = true;
+            self.save_if_dirty();
+        }
+    }
+
+    pub fn filtered_indices(&self) -> Vec<usize> {
+        let q = self.query.trim();
+        let mut idx: Vec<usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.matches(q, &self.skill, self.min_sr, self.max_sr))
+            .map(|(i, _)| i)
+            .collect();
+        match self.sort {
+            StdSort::Recent => idx.sort_by(|&a, &b| self.entries[b].added_at.cmp(&self.entries[a].added_at)),
+            StdSort::Stars => idx.sort_by(|&a, &b| self.entries[b].stars.total_cmp(&self.entries[a].stars)),
+            StdSort::Bpm => idx.sort_by(|&a, &b| self.entries[b].bpm_main.total_cmp(&self.entries[a].bpm_main)),
+            StdSort::Pp => idx.sort_by(|&a, &b| self.entries[b].ss_pp.total_cmp(&self.entries[a].ss_pp)),
+            StdSort::Title => idx.sort_by(|&a, &b| {
+                self.entries[a]
+                    .title
+                    .to_ascii_lowercase()
+                    .cmp(&self.entries[b].title.to_ascii_lowercase())
+            }),
+        }
+        idx
+    }
+
+    /// Cycle through filtered maps (simple deterministic next after `last_picked`).
+    pub fn pick_next(&mut self) -> Option<StdPlaylistEntry> {
+        let filtered = self.filtered_indices();
+        if filtered.is_empty() {
+            return None;
+        }
+        let pos = self
+            .last_picked
+            .as_ref()
+            .and_then(|p| filtered.iter().position(|&i| &self.entries[i].path == p))
+            .map_or(0, |i| (i + 1) % filtered.len());
+        let picked = self.entries[filtered[pos]].clone();
+        self.last_picked = Some(picked.path.clone());
+        Some(picked)
+    }
+}
+
+fn std_star_color(stars: f64) -> Color32 {
+    if stars < 2.5 {
+        Color32::from_rgb(0x4f, 0xc3, 0xf7)
+    } else if stars < 4.0 {
+        Color32::from_rgb(0x66, 0xbb, 0x6a)
+    } else if stars < 5.3 {
+        Color32::from_rgb(0xf6, 0xc4, 0x53)
+    } else if stars < 6.5 {
+        Color32::from_rgb(0xf4, 0x72, 0xb6)
+    } else if stars < 8.0 {
+        Color32::from_rgb(0xc0, 0x84, 0xfc)
+    } else {
+        Color32::from_rgb(0x93, 0xc5, 0xfd)
+    }
+}
+
+impl App {
+    /// Render the isolated osu!standard playlist view inside the Playlist window.
+    pub fn std_playlist_ui(&mut self, ui: &mut egui::Ui) {
+        let mut to_copy: Option<String> = None;
+        let mut to_remove: Option<PathBuf> = None;
+        let current_std = self
+            .analysis()
+            .and_then(|a| a.std_report.as_ref().map(|r| (a.path.clone(), r.clone())));
+
+        ui.horizontal(|ui| {
+            let can_next = !self.std_playlist.filtered_indices().is_empty();
+            if ui
+                .add_enabled(can_next, theme::Btn::new("Next").primary())
+                .on_hover_text("Copy the next matching standard map to clipboard for osu! song search")
+                .clicked()
+            {
+                if let Some(entry) = self.std_playlist.pick_next() {
+                    to_copy = Some(entry.search_text());
+                }
+            }
+            if let Some((ref path, ref rep)) = current_std {
+                if theme::button(ui, "+ Add current")
+                    .on_hover_text("Save the currently selected osu!standard map to your standard playlist")
+                    .clicked()
+                {
+                    self.std_playlist.record(path.clone(), rep);
+                }
+            }
+            let sort_lbl = format!("Sort: {}", self.std_playlist.sort.label());
+            if theme::button(ui, &sort_lbl)
+                .on_hover_text("Cycle sort order")
+                .clicked()
+            {
+                self.std_playlist.sort = self.std_playlist.sort.next();
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let count = self.std_playlist.filtered_indices().len();
+                let total = self.std_playlist.entries.len();
+                theme::dim_small(ui, format!("{count}/{total} maps"));
+            });
+        });
+
+        ui.add_space(px(4.));
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.std_playlist.query)
+                    .hint_text("Filter title, artist, mapper, skill…")
+                    .desired_width((ui.available_width() - px(140.)).max(px(120.))),
+            );
+            ui.label(RichText::new("★").color(DIM).size(theme::small()));
+            ui.add(egui::DragValue::new(&mut self.std_playlist.min_sr).range(0.0..=12.0).speed(0.1).max_decimals(1));
+            ui.label(RichText::new("–").color(DIM).size(theme::small()));
+            ui.add(egui::DragValue::new(&mut self.std_playlist.max_sr).range(0.0..=12.0).speed(0.1).max_decimals(1));
+        });
+
+        ui.add_space(px(3.));
+        ScrollArea::horizontal()
+            .id_salt("std-skill-chips")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = px(4.);
+                    for &sk in SKILL_FILTERS {
+                        let active = self.std_playlist.skill == sk;
+                        if ui.add(theme::Btn::new(sk).selected(active)).clicked() {
+                            self.std_playlist.skill = sk.to_string();
+                        }
+                    }
+                });
+            });
+
+        ui.add_space(px(5.));
+        let indices = self.std_playlist.filtered_indices();
+        if self.std_playlist.entries.is_empty() {
+            theme::card(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = px(4.);
+                ui.label(RichText::new("Your osu!standard playlist is empty").strong().color(TEXT));
+                theme::dim(ui, "Select standard maps in osu! to automatically add them here (stored separately in std_playlist.json so mania ratings and playlists stay isolated).");
+            });
+        } else if indices.is_empty() {
+            theme::card(ui, |ui| {
+                theme::dim(ui, "No standard maps match the current filter.");
+            });
+        } else {
+            ScrollArea::vertical().id_salt("std-playlist-rows").show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = px(4.);
+                for idx in indices {
+                    let e = &self.std_playlist.entries[idx];
+                    let is_picked = self.std_playlist.last_picked.as_ref() == Some(&e.path);
+                    let stroke = if is_picked {
+                        Stroke::new(1.0, ACCENT.gamma_multiply(0.8))
+                    } else {
+                        Stroke::new(1.0, theme::BORDER)
+                    };
+                    let frame = theme::card_frame(theme::CARD).stroke(stroke);
+                    frame.show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{:.2}★", e.stars))
+                                    .strong()
+                                    .color(std_star_color(e.stars))
+                                    .size(theme::body()),
+                            );
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = px(1.);
+                                let title = format!("{} - {} [{}]", e.artist, e.title, e.version);
+                                let resp = ui.add(
+                                    egui::Label::new(RichText::new(&title).strong().color(TEXT))
+                                        .truncate()
+                                        .sense(Sense::click()),
+                                );
+                                if resp.on_hover_text("Click to copy for osu! song search").clicked() {
+                                    to_copy = Some(e.search_text());
+                                    self.std_playlist.last_picked = Some(e.path.clone());
+                                }
+                                let meta = format!(
+                                    "{} · AR {:.1} · CS {:.1} · OD {:.1} · {:.0} BPM · {} · {:.0}pp SS",
+                                    e.primary_skill,
+                                    e.ar,
+                                    e.cs,
+                                    e.od,
+                                    e.bpm_main,
+                                    fmt::clock(e.drain_secs),
+                                    e.ss_pp
+                                );
+                                theme::dim_small(ui, meta);
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui
+                                    .add(egui::Button::new(RichText::new("×").color(DIM)).frame(false))
+                                    .on_hover_text("Remove from standard playlist")
+                                    .clicked()
+                                {
+                                    to_remove = Some(e.path.clone());
+                                }
+                                if !e.mods.is_empty() {
+                                    ui.label(RichText::new(&e.mods).color(ACCENT).size(theme::small()));
+                                }
+                            });
+                        });
+                    });
+                }
+            });
+        }
+
+        if let Some(p) = to_remove {
+            self.std_playlist.remove(&p);
+        }
+        if let Some(text) = to_copy {
+            self.copy(text);
+        }
+    }
+}

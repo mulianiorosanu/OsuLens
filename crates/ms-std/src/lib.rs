@@ -31,6 +31,21 @@ fn non_rate_bits(tag: &str) -> u32 {
     mods_bits(tag) & !((1 << 6) | (1 << 8) | (1 << 9))
 }
 
+/// Resolve effective clock rate, mod bitflags, and whether an explicit custom `clock_rate` must be applied.
+fn resolve_mods_and_rate(rate: f64, mods: &str) -> (f64, u32, bool) {
+    let eff_rate = if rate.is_finite() && rate > 0.05 { rate } else { 1.0 };
+    let upper = mods.to_ascii_uppercase();
+    let bits = if (eff_rate - 0.75).abs() < 1e-3 && upper.contains("HT") {
+        mods_bits(mods)
+    } else if (eff_rate - 1.5).abs() < 1e-3 && (upper.contains("DT") || upper.contains("NC")) {
+        mods_bits(mods)
+    } else {
+        non_rate_bits(mods)
+    };
+    let custom_rate = bits & ((1 << 6) | (1 << 8)) == 0 && (eff_rate - 1.0).abs() >= 1e-4;
+    (eff_rate, bits, custom_rate)
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PpMilestone {
     pub acc: f64,
@@ -104,20 +119,35 @@ pub struct StdReport {
     pub summary_tags: Vec<String>,
 }
 
-/// Detect whether raw `.osu` bytes declare `Mode: 0` (osu!standard).
-/// Files without a `Mode:` line default to 0 per the osu! file format spec.
-pub fn is_osu_standard(data: &[u8]) -> bool {
+/// Parse `Mode:` from the `[General]` section of raw `.osu` bytes.
+/// Files without a `Mode:` line default to `0` (osu!standard) per the osu! file format spec.
+pub fn parse_mode(data: &[u8]) -> u8 {
     let text = String::from_utf8_lossy(data);
     for line in text.lines() {
         let t = line.trim();
         if let Some(m) = t.strip_prefix("Mode:") {
-            return m.trim() == "0";
+            return m.trim().parse::<u8>().unwrap_or(0);
         }
         if t.starts_with('[') && t != "[General]" && !t.is_empty() {
             break;
         }
     }
-    true
+    0
+}
+
+/// Read only the header (first 4 KB) of an `.osu` file to detect its game mode without loading storyboards.
+pub fn read_osu_mode(path: &std::path::Path) -> Option<u8> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::with_capacity(4096);
+    file.take(4096).read_to_end(&mut buf).ok()?;
+    Some(parse_mode(&buf))
+}
+
+/// Detect whether raw `.osu` bytes declare `Mode: 0` (osu!standard).
+/// Files without a `Mode:` line default to 0 per the osu! file format spec.
+pub fn is_osu_standard(data: &[u8]) -> bool {
+    parse_mode(data) == 0
 }
 
 #[derive(Default)]
@@ -392,26 +422,12 @@ pub fn analyze_bytes(data: &[u8], rate: f64, mods: &str) -> Result<StdReport, St
         return Err("not an osu!standard beatmap".into());
     }
 
-    let eff_rate = if rate.is_finite() && rate > 0.05 { rate } else { 1.0 };
-    let bits = if (eff_rate - 0.75).abs() < 1e-3 && mods.to_ascii_uppercase().contains("HT") {
-        mods_bits(mods)
-    } else if (eff_rate - 1.5).abs() < 1e-3
-        && (mods.to_ascii_uppercase().contains("DT") || mods.to_ascii_uppercase().contains("NC"))
-    {
-        mods_bits(mods)
-    } else {
-        non_rate_bits(mods)
-    };
+    let (eff_rate, bits, custom_rate) = resolve_mods_and_rate(rate, mods);
 
-    let diff_base = Difficulty::new().mods(bits).lazer(true);
-    let diff = if (eff_rate - 1.0).abs() < 1e-4
-        || (bits & (1 << 6) != 0 && (eff_rate - 1.5).abs() < 1e-3)
-        || (bits & (1 << 8) != 0 && (eff_rate - 0.75).abs() < 1e-3)
-    {
-        diff_base
-    } else {
-        diff_base.clock_rate(eff_rate)
-    };
+    let mut diff = Difficulty::new().mods(bits).lazer(true);
+    if custom_rate {
+        diff = diff.clock_rate(eff_rate);
+    }
 
     let attrs = match diff.clone().calculate(&map) {
         DifficultyAttributes::Osu(a) => a,
@@ -425,7 +441,7 @@ pub fn analyze_bytes(data: &[u8], rate: f64, mods: &str) -> Result<StdReport, St
                 .lazer(true)
                 .mods(bits)
                 .accuracy(acc);
-            if bits & ((1 << 6) | (1 << 8)) == 0 && (eff_rate - 1.0).abs() >= 1e-4 {
+            if custom_rate {
                 perf = perf.clock_rate(eff_rate);
             }
             match perf.calculate() {
@@ -527,6 +543,7 @@ pub struct PlayPp {
     pub pp_acc: f64,
     pub pp_fl: f64,
     pub fc_pp: f64, // estimated PP with 0 misses and full combo at the same judgement distribution
+    pub map_max_combo: u32,
 }
 
 /// Compute official rosu-pp performance points for a completed osu!standard play.
@@ -544,17 +561,7 @@ pub fn compute_play_pp(
     if map.mode != GameMode::Osu {
         return Err("not an osu!standard beatmap".into());
     }
-    let eff_rate = if rate.is_finite() && rate > 0.05 { rate } else { 1.0 };
-    let bits = if (eff_rate - 0.75).abs() < 1e-3 && mods.to_ascii_uppercase().contains("HT") {
-        mods_bits(mods)
-    } else if (eff_rate - 1.5).abs() < 1e-3
-        && (mods.to_ascii_uppercase().contains("DT") || mods.to_ascii_uppercase().contains("NC"))
-    {
-        mods_bits(mods)
-    } else {
-        non_rate_bits(mods)
-    };
-    let custom_rate = bits & ((1 << 6) | (1 << 8)) == 0 && (eff_rate - 1.0).abs() >= 1e-4;
+    let (eff_rate, bits, custom_rate) = resolve_mods_and_rate(rate, mods);
 
     let mut diff = Difficulty::new().mods(bits).lazer(true);
     if custom_rate {
@@ -601,7 +608,7 @@ pub fn compute_play_pp(
         }
     };
 
-    Ok(PlayPp { pp, pp_aim, pp_speed, pp_acc, pp_fl, fc_pp })
+    Ok(PlayPp { pp, pp_aim, pp_speed, pp_acc, pp_fl, fc_pp, map_max_combo: attrs.max_combo })
 }
 
 #[cfg(test)]
@@ -663,6 +670,52 @@ SliderMultiplier:1.8
     fn rejects_mania_map() {
         let mania = "osu file format v14\n[General]\nMode: 3\n[HitObjects]\n64,192,1000,1,0,0:0:0:0:\n";
         assert!(!is_osu_standard(mania.as_bytes()));
+        assert_eq!(parse_mode(mania.as_bytes()), 3);
         assert!(analyze_bytes(mania.as_bytes(), 1.0, "").is_err());
+    }
+
+    #[test]
+    fn legacy_header_defaults_to_standard() {
+        let legacy = "osu file format v9\n[General]\nAudioFilename: a.mp3\n[Metadata]\nTitle:Old\n";
+        assert_eq!(parse_mode(legacy.as_bytes()), 0);
+        assert!(is_osu_standard(legacy.as_bytes()));
+    }
+
+    #[test]
+    fn resolves_mods_and_custom_rates_without_stacking() {
+        let (r_dt, b_dt, c_dt) = resolve_mods_and_rate(1.5, "DT");
+        assert!((r_dt - 1.5).abs() < 1e-6);
+        assert_ne!(b_dt & (1 << 6), 0);
+        assert!(!c_dt);
+
+        let (r_nc, b_nc, c_nc) = resolve_mods_and_rate(1.5, "HD+NC");
+        assert!((r_nc - 1.5).abs() < 1e-6);
+        assert_ne!(b_nc & (1 << 3), 0);
+        assert_ne!(b_nc & (1 << 6), 0);
+        assert!(!c_nc);
+
+        let (r_ez, b_ez, c_ez) = resolve_mods_and_rate(0.75, "EZ+HT");
+        assert!((r_ez - 0.75).abs() < 1e-6);
+        assert_ne!(b_ez & (1 << 1), 0);
+        assert_ne!(b_ez & (1 << 8), 0);
+        assert!(!c_ez);
+
+        let (r_custom, b_custom, c_custom) = resolve_mods_and_rate(1.25, "HD+DT");
+        assert!((r_custom - 1.25).abs() < 1e-6);
+        assert_ne!(b_custom & (1 << 3), 0);
+        assert_eq!(b_custom & (1 << 6), 0, "DT bit must be stripped for custom rate");
+        assert!(c_custom);
+    }
+
+    #[test]
+    fn computes_play_pp_fc_and_choke() {
+        let fc = compute_play_pp(SAMPLE_STD.as_bytes(), 1.0, "", 8, 0, 0, 0, 8).expect("fc pp");
+        assert_eq!(fc.map_max_combo, 8);
+        assert!(fc.pp > 0.0);
+        assert!((fc.fc_pp - fc.pp).abs() < 1e-6);
+
+        let choke = compute_play_pp(SAMPLE_STD.as_bytes(), 1.0, "HD+HR", 6, 1, 0, 1, 4).expect("choke pp");
+        assert_eq!(choke.map_max_combo, 8);
+        assert!(choke.fc_pp >= choke.pp);
     }
 }

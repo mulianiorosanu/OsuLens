@@ -1301,39 +1301,44 @@ impl App {
             }
         }
         ui.horizontal(|ui| {
-            let next = theme::Btn::new("Next").primary();
-            let tip = if enabled { "Next pick from the open tab. A pick you haven't played is skipped: it stays away for about 12 h.".to_string() } else { self.status_lines() };
-            let r = ui.add_enabled(enabled, next).on_hover_text(format!("{tip}\nRight-click: skip this pick for 12 h."));
-            if r.clicked() {
-                self.next();
-            }
-            let current = self.views[mode].target.clone();
-            r.context_menu(|ui| {
-                if ui.add_enabled(current.is_some(), egui::Button::new("Skip for 12 h")).on_hover_text("The current pick leaves every list until then; the next one comes").clicked() {
-                    if let Some(c) = current.clone() {
-                        self.snooze(c, mode);
+            let is_std = self.game_mode_filter == crate::app::GameModeFilter::Standard;
+            if !is_std {
+                let next = theme::Btn::new("Next").primary();
+                let tip = if enabled { "Next pick from the open tab. A pick you haven't played is skipped: it stays away for about 12 h.".to_string() } else { self.status_lines() };
+                let r = ui.add_enabled(enabled, next).on_hover_text(format!("{tip}\nRight-click: skip this pick for 12 h."));
+                if r.clicked() {
+                    self.next();
+                }
+                let current = self.views[mode].target.clone();
+                r.context_menu(|ui| {
+                    if ui.add_enabled(current.is_some(), egui::Button::new("Skip for 12 h")).on_hover_text("The current pick leaves every list until then; the next one comes").clicked() {
+                        if let Some(c) = current.clone() {
+                            self.snooze(c, mode);
+                        }
+                        ui.close();
                     }
-                    ui.close();
-                }
-            });
-            let warming = self.views[mode].warmup;
-            let warm_label = if warming { "Warmup on" } else { "Warmup off" };
-            let warm_tip = if warming {
-                "Warm-up mode is ON. Click if you're already warm to drop warm-up maps and the cold-session prior."
-            } else {
-                "Warm-up mode is OFF. Click if you still need warm-up maps and the cold-session prior."
-            };
-            if ui.add(theme::Btn::new(warm_label).selected(warming)).on_hover_text(warm_tip).clicked() {
-                if warming {
-                    self.q.put(Task::SkipWarmup);
+                });
+                let warming = self.views[mode].warmup;
+                let warm_label = if warming { "Warmup on" } else { "Warmup off" };
+                let warm_tip = if warming {
+                    "Warm-up mode is ON. Click if you're already warm to drop warm-up maps and the cold-session prior."
                 } else {
-                    self.q.put(Task::ForceWarmup);
+                    "Warm-up mode is OFF. Click if you still need warm-up maps and the cold-session prior."
+                };
+                if ui.add(theme::Btn::new(warm_label).selected(warming)).on_hover_text(warm_tip).clicked() {
+                    if warming {
+                        self.q.put(Task::SkipWarmup);
+                    } else {
+                        self.q.put(Task::ForceWarmup);
+                    }
                 }
-            }
-            if let Some(on) = self.tracking {
-                if ui.add(theme::Btn::new(if on { "Tracking on" } else { "Tracking off" }).selected(on)).on_hover_text("Paused plays stay excluded after imports and restarts. Resume for the next play.").clicked() {
-                    self.tracking_toggled(!on);
+                if let Some(on) = self.tracking {
+                    if ui.add(theme::Btn::new(if on { "Tracking on" } else { "Tracking off" }).selected(on)).on_hover_text("Paused plays stay excluded after imports and restarts. Resume for the next play.").clicked() {
+                        self.tracking_toggled(!on);
+                    }
                 }
+            } else {
+                ui.label(RichText::new("osu!standard Playlist").strong().color(theme::TEXT));
             }
             // Top right, away from the playlist tabs (user 2026-11-09: "so that it doesnt compete with the tabs").
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1341,36 +1346,12 @@ impl App {
                 if ui.add(theme::Btn::new("Stats").selected(self.stats_open)).clicked() {
                     self.set_stats(!self.stats_open);
                 }
-                use crate::app::GameModeFilter;
-                let (m_label, m_tip) = match self.game_mode_filter {
-                    GameModeFilter::Auto => ("Auto", "Mode: Auto-switch. Click to filter to osu!standard."),
-                    GameModeFilter::Standard => ("std", "Mode: osu!standard. Click to switch to osu!mania."),
-                    GameModeFilter::Mania => ("mania", "Mode: osu!mania. Click to return to Auto-switch."),
-                };
-                if ui.add(theme::Btn::new(m_label).selected(self.game_mode_filter != GameModeFilter::Auto)).on_hover_text(m_tip).clicked() {
-                    self.game_mode_filter = match self.game_mode_filter {
-                        GameModeFilter::Auto => GameModeFilter::Standard,
-                        GameModeFilter::Standard => GameModeFilter::Mania,
-                        GameModeFilter::Mania => GameModeFilter::Auto,
-                    };
-                }
+                self.mode_filter_button(ui);
             });
         });
         ui.add_space(theme::px(6.));
         if self.game_mode_filter == crate::app::GameModeFilter::Standard {
-            theme::card(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = theme::px(4.);
-                ui.label(RichText::new("osu!standard playlists coming soon").strong().color(theme::TEXT));
-                theme::dim(ui, "The recommender catalog, webmap crawler, and calibration database currently index osu!mania charts only, so standard scores never pollute mania ratings.");
-                ui.horizontal(|ui| {
-                    if theme::button(ui, "Switch to Mania").clicked() {
-                        self.game_mode_filter = crate::app::GameModeFilter::Mania;
-                    }
-                    if theme::button(ui, "Return to Auto").clicked() {
-                        self.game_mode_filter = crate::app::GameModeFilter::Auto;
-                    }
-                });
-            });
+            self.std_playlist_ui(ui);
             return;
         }
         // The selected map lives in the main window only (user 2026-11-02: "too much repeating information").

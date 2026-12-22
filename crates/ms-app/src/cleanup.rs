@@ -142,7 +142,7 @@ impl App {
         }
         theme::section(ui, "Sets you can't use");
         ui.add(egui::Label::new("Whole sets never played and in no collection where every difficulty is unusable. Sets with mania go only when unranked.").wrap());
-        ui.add(egui::Label::new(RichText::new("osu! must be closed: DanLens marks them deleted in its database. Space is freed when osu! starts.").color(DIM)).wrap())
+        ui.add(egui::Label::new(RichText::new("osu! must be closed: OsuLens marks them deleted in its database. Space is freed when osu! starts.").color(DIM)).wrap())
             .on_hover_text("Each set is backed up first.");
         ui.horizontal(|ui| {
             let label = ui.label("Too easy: under");
@@ -153,7 +153,7 @@ impl App {
             format!("Suggested 55%: nothing under it is ever offered. At 1×: {}", cuts.join(", "))
         }));
         ui.checkbox(&mut v.rules.broken, "Broken: unreadable, under 50 notes, or no audio");
-        ui.checkbox(&mut v.rules.keys, "Keymodes DanLens can't offer (1K–3K, over 10K)");
+        ui.checkbox(&mut v.rules.keys, "Keymodes OsuLens can't offer (1K–3K, over 10K)");
         ui.checkbox(&mut v.rules.other, "Difficulties of other rulesets (osu!, taiko, catch)").on_hover_text("Off: a set with any of them stays");
         if v.rules.other {
             let toggles = |ui: &mut Ui, label: &str, names: [&str; 3], on: &mut [bool; 3], tip: &str| {

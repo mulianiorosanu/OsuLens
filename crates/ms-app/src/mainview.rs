@@ -106,7 +106,51 @@ pub fn search_text(a: &Analysis) -> String {
     format!("{} - {} [{}]", a.artist, a.title, a.version)
 }
 
+/// Hardest 10-second sliding crux window (real time at current rate) mapped to screen X coordinates.
+pub(crate) fn crux_window(pts: &[f64], span: Option<(f64, f64)>, rate: f64, rect: egui::Rect) -> Option<(f32, f32, f64, f64)> {
+    let (t0, t1) = span?;
+    let span_ms = (t1 - t0).max(1.0);
+    let win_ms = 10_000.0 * rate;
+    if span_ms <= win_ms * 1.2 || pts.len() < 4 {
+        return None;
+    }
+    let win_pts = ((win_ms / span_ms) * pts.len() as f64).round().max(1.0) as usize;
+    if win_pts >= pts.len() {
+        return None;
+    }
+    let mut sum: f64 = pts[..win_pts].iter().sum();
+    let mut best = (0usize, sum);
+    for i in 1..=(pts.len() - win_pts) {
+        sum += pts[i + win_pts - 1] - pts[i - 1];
+        if sum > best.1 {
+            best = (i, sum);
+        }
+    }
+    let n = (pts.len() - 1).max(1) as f32;
+    let x0 = rect.left() + best.0 as f32 * rect.width() / n;
+    let x1 = rect.left() + (best.0 + win_pts - 1) as f32 * rect.width() / n;
+    let t_start = t0 + span_ms * (best.0 as f64 / n as f64);
+    let t_end = t0 + span_ms * ((best.0 + win_pts - 1) as f64 / n as f64);
+    Some((x0, x1, t_start, t_end))
+}
+
 impl App {
+    /// Shared Auto / std / mania toggle button used in both the main window and the Playlist window.
+    pub(crate) fn mode_filter_button(&mut self, ui: &mut Ui) {
+        use crate::app::GameModeFilter;
+        let (label, tip) = match self.game_mode_filter {
+            GameModeFilter::Auto => ("Auto", "Mode: Auto-switch between osu!standard and osu!mania. Click to lock osu!standard."),
+            GameModeFilter::Standard => ("std", "Mode: Locked to osu!standard. Click to lock osu!mania."),
+            GameModeFilter::Mania => ("mania", "Mode: Locked to osu!mania. Click to return to Auto-switch."),
+        };
+        if ui.add(theme::Btn::new(label).selected(self.game_mode_filter != GameModeFilter::Auto)).on_hover_text(tip).clicked() {
+            self.game_mode_filter = match self.game_mode_filter {
+                GameModeFilter::Auto => GameModeFilter::Standard,
+                GameModeFilter::Standard => GameModeFilter::Mania,
+                GameModeFilter::Mania => GameModeFilter::Auto,
+            };
+        }
+    }
     /// Hover: a crosshair with the song time and the local difficulty; ticks at the tech passages and the peak, named
     /// when the pointer is on them.
     fn timeline(&mut self, ui: &mut Ui, a: &Arc<Analysis>, height: f32) {
@@ -121,30 +165,7 @@ impl App {
         let points: Vec<(f32, f32)> = pts.iter().enumerate().map(|(i, v)| (rect.left() + i as f32 * rect.width() / n, rect.bottom() - rect.height() * (*v / top) as f32)).collect();
         let p = ui.painter_at(rect.expand(px(4.))); // room for the marker's dot on a peak
         // Highlight the hardest 10-second crux window (real time at current rate).
-        let crux_range = a.span.and_then(|(t0, t1)| {
-            let span_ms = (t1 - t0).max(1.);
-            let win_ms = 10_000. * a.rate;
-            if span_ms <= win_ms * 1.2 || pts.len() < 4 {
-                return None;
-            }
-            let win_pts = ((win_ms / span_ms) * pts.len() as f64).round().max(1.) as usize;
-            if win_pts >= pts.len() {
-                return None;
-            }
-            let mut sum: f64 = pts[..win_pts].iter().sum();
-            let mut best = (0usize, sum);
-            for i in 1..=(pts.len() - win_pts) {
-                sum += pts[i + win_pts - 1] - pts[i - 1];
-                if sum > best.1 {
-                    best = (i, sum);
-                }
-            }
-            let x0 = rect.left() + best.0 as f32 * rect.width() / n;
-            let x1 = rect.left() + (best.0 + win_pts - 1) as f32 * rect.width() / n;
-            let t_start = t0 + span_ms * (best.0 as f64 / n as f64);
-            let t_end = t0 + span_ms * ((best.0 + win_pts - 1) as f64 / n as f64);
-            Some((x0, x1, t_start, t_end))
-        });
+        let crux_range = crux_window(&pts, a.span, a.rate, rect);
         if let Some((x0, x1, _, _)) = crux_range {
             let band = egui::Rect::from_min_max(egui::pos2(x0, rect.top()), egui::pos2(x1, rect.bottom()));
             p.rect_filled(band, 0., Color32::from_rgb(0xf6, 0xc4, 0x53).gamma_multiply(0.10));
@@ -629,21 +650,7 @@ impl App {
                 self.open.menu = !self.open.menu;
             }
             // Manual gamemode toggle (Auto / std / mania).
-            {
-                use crate::app::GameModeFilter;
-                let (label, tip) = match self.game_mode_filter {
-                    GameModeFilter::Auto => ("Auto", "Mode: Auto-switch between osu!standard and osu!mania. Click to lock osu!standard."),
-                    GameModeFilter::Standard => ("std", "Mode: Locked to osu!standard. Click to lock osu!mania."),
-                    GameModeFilter::Mania => ("mania", "Mode: Locked to osu!mania. Click to return to Auto-switch."),
-                };
-                if ui.add(theme::Btn::new(label).selected(self.game_mode_filter != GameModeFilter::Auto)).on_hover_text(tip).clicked() {
-                    self.game_mode_filter = match self.game_mode_filter {
-                        GameModeFilter::Auto => GameModeFilter::Standard,
-                        GameModeFilter::Standard => GameModeFilter::Mania,
-                        GameModeFilter::Mania => GameModeFilter::Auto,
-                    };
-                }
-            }
+            self.mode_filter_button(ui);
             // Quick rate preview selector for scouting target dans without changing osu! mods.
             let rate_label = match self.preview_rate {
                 Some(r) => format!("{r:.2}x*"),

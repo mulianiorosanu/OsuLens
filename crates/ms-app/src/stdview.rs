@@ -157,30 +157,7 @@ impl App {
         let n = pts.len().saturating_sub(1).max(1) as f32;
 
         // Highlight the hardest 10-second crux window (real time at current rate).
-        let crux_range = rep.span.and_then(|(t0, t1)| {
-            let span_ms = (t1 - t0).max(1.0);
-            let win_ms = 10_000.0 * rep.rate;
-            if span_ms <= win_ms * 1.2 || pts.len() < 4 {
-                return None;
-            }
-            let win_pts = ((win_ms / span_ms) * pts.len() as f64).round().max(1.0) as usize;
-            if win_pts >= pts.len() {
-                return None;
-            }
-            let mut sum: f64 = pts[..win_pts].iter().sum();
-            let mut best = (0usize, sum);
-            for i in 1..=(pts.len() - win_pts) {
-                sum += pts[i + win_pts - 1] - pts[i - 1];
-                if sum > best.1 {
-                    best = (i, sum);
-                }
-            }
-            let x0 = rect.left() + best.0 as f32 * rect.width() / n;
-            let x1 = rect.left() + (best.0 + win_pts - 1) as f32 * rect.width() / n;
-            let t_start = t0 + span_ms * (best.0 as f64 / n as f64);
-            let t_end = t0 + span_ms * ((best.0 + win_pts - 1) as f64 / n as f64);
-            Some((x0, x1, t_start, t_end))
-        });
+        let crux_range = crate::mainview::crux_window(pts, rep.span, rep.rate, rect);
         if let Some((x0, x1, _, _)) = crux_range {
             let band = egui::Rect::from_min_max(egui::pos2(x0, rect.top()), egui::pos2(x1, rect.bottom()));
             p.rect_filled(band, 0.0, Color32::from_rgb(0xf6, 0xc4, 0x53).gamma_multiply(0.10));
@@ -364,6 +341,11 @@ impl App {
                             "Aim: {:.1} pp\nSpeed: {:.1} pp\nAcc: {:.1} pp\nFL: {:.1} pp\nFC Est: {:.1} pp",
                             p.pp_aim, p.pp_speed, p.pp_acc, p.pp_fl, p.fc_pp
                         ));
+                    } else if let Some(ref err) = res.pp_error {
+                        ui.label(RichText::new("PP unavailable").color(DIM).size(theme::small()))
+                            .on_hover_text(err);
+                    } else {
+                        ui.label(RichText::new("Calculating PP…").color(DIM).size(theme::small()));
                     }
                 });
             });

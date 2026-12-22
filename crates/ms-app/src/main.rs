@@ -13,6 +13,7 @@ mod public;
 mod resize;
 mod settings;
 mod statsview;
+mod std_playlist;
 mod stdview;
 mod theme;
 mod timing_stats;
@@ -244,7 +245,7 @@ impl eframe::App for Shell {
 /// DANLENS_REC set, so each has its own instance port. Settings in the config folder are shared.
 fn side_by_side(args: &[String]) -> i32 {
     let Some(old) = args.first() else {
-        eprintln!("usage: danlens --side-by-side OLD_BINARY");
+        eprintln!("usage: osulens --side-by-side OLD_BINARY");
         return 2;
     };
     let real = ms_data::paths::rec_dir();
