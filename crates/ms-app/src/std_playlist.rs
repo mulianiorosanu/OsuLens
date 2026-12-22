@@ -941,6 +941,14 @@ impl App {
                             return false;
                         }
                     }
+                    // When both PP and Random are active, cap recommendations to a realistically farmable range.
+                    if pl.random_mode {
+                        if let Some((top1, _, _, _)) = top_stats {
+                            if eff_ss * 0.85 > top1 * 1.35 {
+                                return false;
+                            }
+                        }
+                    }
                     true
                 })
                 .collect();
