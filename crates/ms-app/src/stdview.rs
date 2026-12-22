@@ -128,8 +128,8 @@ impl App {
         });
     }
 
-    fn std_stats_row(&self, ui: &mut Ui, rep: &StdReport) {
-        ui.horizontal(|ui| {
+    fn std_stats_row(&mut self, ui: &mut Ui, rep: &StdReport) {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = px(10.);
             for (k, v) in [
                 ("AR", format!("{:.1}", rep.ar)),
@@ -144,6 +144,47 @@ impl App {
                     ui.label(RichText::new(v).color(TEXT).strong().size(theme::small()));
                 });
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = px(3.);
+                let mut next: Option<Option<f64>> = None;
+                for &(label, rate) in &[("DT", 1.50), ("1.25x", 1.25), ("NM", 1.00), ("HT", 0.75)] {
+                    let active = self.preview_rate.is_some_and(|p| (p - rate).abs() < 1e-3);
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(label)
+                                    .size(theme::small() * 0.85)
+                                    .color(if active { Color32::from_rgb(0x11, 0x13, 0x18) } else { DIM }),
+                            )
+                            .fill(if active { ACCENT } else { Color32::from_white_alpha(14) })
+                            .corner_radius(px(3.))
+                            .min_size(Vec2::new(px(22.), px(16.))),
+                        )
+                        .on_hover_text(format!("Preview stats & PP at {rate:.2}x (click again to return to Live)"))
+                        .clicked()
+                    {
+                        next = Some(if active { None } else { Some(rate) });
+                    }
+                }
+                if self.preview_rate.is_some() {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Live").size(theme::small() * 0.85).color(ACCENT))
+                                .fill(Color32::TRANSPARENT)
+                                .corner_radius(px(3.))
+                                .min_size(Vec2::new(px(22.), px(16.))),
+                        )
+                        .on_hover_text("Return to live osu! rate")
+                        .clicked()
+                    {
+                        next = Some(None);
+                    }
+                }
+                if let Some(val) = next {
+                    self.preview_rate = val;
+                    self.refresh();
+                }
+            });
         });
     }
 
