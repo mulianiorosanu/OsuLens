@@ -767,11 +767,12 @@ impl App {
         };
         let extra = extra_base * theme::scale();
         let prev_base = if self.extra_scale > 0. { self.extra / self.extra_scale } else { 0. };
-        if (extra_base - prev_base).abs() > 0.5 {
+        let dragging_resize = ui.ctx().input(|i| i.pointer.any_down());
+        if !dragging_resize && (extra_base - prev_base).abs() > 2.0 {
             (self.extra, self.extra_scale) = (extra, theme::scale());
             let (w, h) = self.s.win;
-            let max_h = ui.ctx().input(|i| i.viewport().monitor_size.map_or(760., |m| (m.y * 0.85).clamp(480., 760.)));
-            let base_h = if show_dan || is_std_shown { h.clamp(220., 340.) } else { h.clamp(220., max_h) };
+            let max_h = ui.ctx().input(|i| i.viewport().monitor_size.map_or(960., |m| (m.y * 0.92).max(520.)));
+            let base_h = if show_dan { h.clamp(220., 340.) } else { h.clamp(220., max_h) };
             let target_h = (base_h + extra).min(max_h);
             self.resized = Some((w, target_h));
             crate::resize::inner(ui.ctx(), "OsuLens", Vec2::new(w, target_h));

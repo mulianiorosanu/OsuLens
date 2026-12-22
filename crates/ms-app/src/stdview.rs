@@ -69,7 +69,7 @@ impl App {
         let s = theme::scale();
         if s > 0. {
             let measured = (ui.cursor().top() - start_y) / s;
-            if measured >= 0. && (measured - self.std_extra_h).abs() > 1. {
+            if measured >= 0. && (measured - self.std_extra_h).abs() > 4. {
                 self.std_extra_h = measured;
                 ui.ctx().request_repaint();
             }
