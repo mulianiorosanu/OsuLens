@@ -1282,11 +1282,17 @@ impl App {
                 let p = |opt: Option<egui::Key>| opt.is_some_and(|key| i.key_pressed(key));
                 (p(k_next), p(k_skip), p(k_warm), p(k_track))
             });
-            if next_k && enabled {
-                self.next();
+            if next_k {
+                if show_std {
+                    self.std_playlist.pending_next_key = true;
+                } else if enabled {
+                    self.next();
+                }
             }
             if skip_k {
-                if let Some(c) = self.views[mode].target.clone() {
+                if show_std {
+                    self.std_playlist.pending_skip_key = true;
+                } else if let Some(c) = self.views[mode].target.clone() {
                     self.snooze(c, mode);
                 }
             }

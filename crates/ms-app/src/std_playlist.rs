@@ -500,6 +500,8 @@ pub struct StdPlaylist {
     pub scanning: bool,
     pub syncing_top: bool,
     pub auto_synced_top: bool,
+    pub pending_next_key: bool,
+    pub pending_skip_key: bool,
     pub scan_status: String,
     pub scan_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub scan_added: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -586,6 +588,8 @@ impl StdPlaylist {
             scanning: false,
             syncing_top: false,
             auto_synced_top: false,
+            pending_next_key: false,
+            pending_skip_key: false,
             scan_status: String::new(),
             scan_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             scan_added: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -999,6 +1003,18 @@ impl App {
         };
 
         let visible_for_pick = compute_indices(&self.std_playlist);
+        if std::mem::take(&mut self.std_playlist.pending_next_key) {
+            if let Some(entry) = self.std_playlist.pick_next_from(&visible_for_pick) {
+                let txt = entry.search_text();
+                self.std_playlist.scan_status = format!("Copied: {txt}");
+                to_copy = Some(txt);
+            }
+        }
+        if std::mem::take(&mut self.std_playlist.pending_skip_key) {
+            if let Some(p) = self.std_playlist.last_picked.clone() {
+                to_snooze = Some(p);
+            }
+        }
 
         ui.horizontal_wrapped(|ui| {
             let can_next = !visible_for_pick.is_empty();
