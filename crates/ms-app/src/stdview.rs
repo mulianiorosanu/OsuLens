@@ -582,6 +582,7 @@ fn std_bar(ui: &mut Ui, label: &str, value: f64, max_val: f64, color: Color32) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = px(6.);
         ui.allocate_ui_with_layout(Vec2::new(px(62.), px(14.)), Layout::left_to_right(Align::Center), |ui| {
+            ui.set_width(px(62.));
             ui.label(RichText::new(label).color(DIM).size(theme::small()));
         });
         let bar_w = (ui.available_width() - px(44.)).max(px(24.));

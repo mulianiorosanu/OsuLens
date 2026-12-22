@@ -1682,15 +1682,25 @@ impl App {
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(px(88.), px(14.)),
                                     Layout::left_to_right(Align::Center),
-                                    |ui| { ui.label(RichText::new(skill).color(DIM).size(theme::small())); },
+                                    |ui| {
+                                        ui.set_width(px(88.));
+                                        ui.label(RichText::new(skill).color(DIM).size(theme::small()));
+                                    },
                                 );
-                                let bar_w = (ui.available_width() - px(44.)).max(px(24.));
+                                let bar_w = (ui.available_width() - px(46.)).max(px(24.));
                                 let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, px(8.)), Sense::hover());
                                 ui.painter().rect_filled(rect, px(3.), Color32::from_white_alpha(20));
                                 let frac = (c as f32 / max_c).clamp(0.0, 1.0);
                                 let fill = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * frac, rect.height()));
                                 ui.painter().rect_filled(fill, px(3.), ACCENT);
-                                ui.label(RichText::new(format!("{c}")).color(TEXT).size(theme::small()));
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(px(40.), px(14.)),
+                                    Layout::right_to_left(Align::Center),
+                                    |ui| {
+                                        ui.set_width(px(40.));
+                                        ui.label(RichText::new(format!("{c}")).color(TEXT).size(theme::small()));
+                                    },
+                                );
                             });
                         }
                     });
