@@ -718,14 +718,14 @@ impl App {
             // One-click shortcuts for the selected map (folder on stable, beatmap page on web).
             if let Some(a) = self.analysis().cloned() {
                 if self.units.client.starts_with("stable") {
-                    if ui.add(theme::Btn::new("📁")).on_hover_text("Open the map's set folder in Songs").clicked() {
+                    if ui.add(theme::Btn::new("Dir")).on_hover_text("Open the map's set folder in Songs").clicked() {
                         if let Some(dir) = a.path.parent() {
                             open_external(&dir.to_string_lossy());
                         }
                     }
                 }
                 if let Some(bid) = a.bid {
-                    if ui.add(theme::Btn::new("↗")).on_hover_text(crate::app::BEATMAP_PAGE_TIP).clicked() {
+                    if ui.add(theme::Btn::new("Web")).on_hover_text(crate::app::BEATMAP_PAGE_TIP).clicked() {
                         ms_rec::navigation::open_beatmap_page(bid, &self.units.client);
                     }
                 }

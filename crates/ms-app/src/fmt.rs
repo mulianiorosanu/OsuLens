@@ -155,7 +155,7 @@ pub fn prediction_line(c: &Card, pp: bool, shown: &Shown) -> (Line, String) {
     // the usual range: tooltip only (user 2026-11-22)
     let mut parts: Vec<Line> = vec![vec![bold(format!("Expected{} ~{mid:.1}%", if c.unstable.is_some() { " (unstable)" } else { "" }))]];
     if let Some(f) = c.fail.filter(|&f| f >= FAIL_SHOWN) {
-        parts.push(vec![Span { bold: true, color: Some(fail_colour(f)), ..small(format!("⚠ {:.0}% fail", 100. * f)) }]);
+        parts.push(vec![Span { bold: true, color: Some(fail_colour(f)), ..small(format!("! {:.0}% fail", 100. * f)) }]);
     }
     if c.random {
         parts.push(vec![small("≈ with Random")]);
@@ -365,7 +365,7 @@ mod tests {
         let (line, tip) = prediction_line(&card(Some(0.29)), false, &shown);
         assert!(!text(&line).contains("fail") && !tip.contains("Fail chance"));
         let (line, tip) = prediction_line(&card(Some(0.42)), false, &shown);
-        assert!(text(&line).contains("⚠ 42% fail") && tip.contains("Fail chance 42%"), "{}", text(&line));
+        assert!(text(&line).contains("! 42% fail") && tip.contains("Fail chance 42%"), "{}", text(&line));
         assert_eq!(fail_colour(0.3), Color32::from_rgb(0xff, 0xd8, 0x30));
         assert_eq!(fail_colour(0.6), Color32::from_rgb(0xff, 0x44, 0x44));
         assert_eq!(fail_colour(0.95), Color32::from_rgb(0xff, 0x44, 0x44));
