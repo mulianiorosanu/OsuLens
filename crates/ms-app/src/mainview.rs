@@ -738,7 +738,7 @@ impl App {
         let show_dan = d.dan_estimates
             && self.game_mode_filter != crate::app::GameModeFilter::Standard
             && analysis.as_ref().is_some_and(|a| a.std_report.is_none() && (a.dan_report.is_some() || a.dan_7k.is_some()));
-        let dan_base = if self.dan_card_h > 0. { self.dan_card_h } else { DAN_CARD_H };
+        let dan_base = if self.dan_card_h > 0. { self.dan_card_h.clamp(120., 360.) } else { DAN_CARD_H };
         let dan_height = if show_dan { px(dan_base) + px(CARD_GAP) } else { 0. };
         let detail_height = if self.s.details { rows * px(BAR_ROW) + px(CARD_PAD) + px(CARD_GAP) } else { 0. };
         // Details & 4K dan card add their rows under an unchanged timeline.
@@ -757,8 +757,9 @@ impl App {
         if (extra_base - prev_base).abs() > 0.5 {
             (self.extra, self.extra_scale) = (extra, theme::scale());
             let (w, h) = self.s.win;
-            let max_h = ui.ctx().input(|i| i.viewport().monitor_size.map_or(860., |m| (m.y * 0.90).max(520.)));
-            let target_h = (h + extra).min(max_h);
+            let max_h = ui.ctx().input(|i| i.viewport().monitor_size.map_or(760., |m| (m.y * 0.85).clamp(480., 760.)));
+            let base_h = if show_dan { h.clamp(220., 360.) } else { h.clamp(220., max_h) };
+            let target_h = (base_h + extra).min(max_h);
             self.resized = Some((w, target_h));
             crate::resize::inner(ui.ctx(), "OsuLens", Vec2::new(w, target_h));
         } else {
@@ -1334,8 +1335,8 @@ impl App {
         }
         {
             let size = (size.x, size.y);
-            if self.resized.take_if(|w| (w.0 - size.0).abs() < 2. && (w.1 - size.1).abs() < 2.).is_none() && self.resized.is_none() && size.0 > 1. {
-                let compact = (size.0, size.1 - self.extra);
+            if self.resized.take_if(|w| (w.0 - size.0).abs() < 8. && (w.1 - size.1).abs() < 8.).is_none() && self.resized.is_none() && size.0 > 1. {
+                let compact = (size.0, (size.1 - self.extra).max(200.));
                 if self.s.win != compact {
                     self.s.win = compact;
                     self.request_save();

@@ -38,7 +38,7 @@ impl App {
                             + if self.s.display.std.show_breakdown { px(118.) } else { 0. }
                             + if self.s.display.std.show_pp { px(88.) } else { 0. }
                             + if self.std_result.as_ref().is_some_and(|r| r.path == a.path) { px(88.) } else { 0. };
-                        let height = (ui.available_height() - reserved).clamp(px(52.), px(120.));
+                        let height = (ui.available_height() - reserved).clamp(px(48.), px(96.));
                         self.std_timeline(ui, rep, height);
                     }
                 });
