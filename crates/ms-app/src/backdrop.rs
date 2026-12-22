@@ -194,6 +194,7 @@ pub struct CardBgRequest {
     pub sha: Option<String>,
     pub md5: Option<String>,
     pub set_id: Option<i64>,
+    pub path: Option<PathBuf>,
 }
 
 /// Per-card background image cache for the Playlist window, decoded off the UI thread.
@@ -214,7 +215,11 @@ impl CardBgs {
                 let mut realm = Index::default();
                 let mut stable = StableIndex::default();
                 while let Ok(req) = rx.recv() {
-                    let found = find_pick(req.sha.as_deref(), req.md5.as_deref(), &mut realm, &mut stable)
+                    let found = req
+                        .path
+                        .as_deref()
+                        .and_then(|p| find(p, &mut realm))
+                        .or_else(|| find_pick(req.sha.as_deref(), req.md5.as_deref(), &mut realm, &mut stable))
                         .or_else(|| req.set_id.and_then(|id| find_in_stable_songs(Some(id), None)));
                     let img = found
                         .and_then(|p| std::fs::read(&p).or_else(|_| std::fs::read(paths::long_path(&p))).ok())
@@ -247,9 +252,24 @@ impl CardBgs {
                 sha: sha.map(str::to_string),
                 md5: md5.map(str::to_string),
                 set_id,
+                path: None,
             });
         }
         self.textures.get(key).and_then(Option::as_ref)
+    }
+
+    pub fn get_by_path(&mut self, path: &Path) -> Option<&TextureHandle> {
+        let key = path.to_string_lossy().into_owned();
+        if !self.textures.contains_key(&key) && self.requested.insert(key.clone()) {
+            let _ = self.tx.send(CardBgRequest {
+                key: key.clone(),
+                sha: None,
+                md5: None,
+                set_id: None,
+                path: Some(path.to_path_buf()),
+            });
+        }
+        self.textures.get(&key).and_then(Option::as_ref)
     }
 
     pub fn arrived(&mut self, ctx: &egui::Context, key: String, img: Option<ColorImage>) {

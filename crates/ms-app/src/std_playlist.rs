@@ -363,8 +363,9 @@ impl App {
                     } else {
                         Stroke::new(1.0, theme::BORDER)
                     };
+                    let row_bg = self.card_bgs.get_by_path(&e.path).cloned();
                     let frame = theme::card_frame(theme::CARD).stroke(stroke);
-                    frame.show(ui, |ui| {
+                    theme::card_with_bg(ui, frame, row_bg.as_ref(), |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.label(
