@@ -11,6 +11,7 @@ use std::path::PathBuf;
 const FILE_NAME: &str = "std_playlist.json";
 const HISTORY_FILE_NAME: &str = "std_history.json";
 const HISTORY_LIMIT: usize = 500;
+const MAX_SHOWN: usize = 25;
 const SKILL_FILTERS: &[&str] = &[
     "All",
     "Aim / Jump",
@@ -221,17 +222,6 @@ impl StdHistory {
         let ur_vals: Vec<f64> = self.records.iter().filter_map(|r| r.ur).collect();
         let avg_ur = (!ur_vals.is_empty()).then(|| ur_vals.iter().sum::<f64>() / ur_vals.len() as f64);
         (n, best_pp, avg_acc, avg_ur)
-    }
-
-    pub fn best_for(&self, path: &PathBuf) -> Option<&StdScoreRecord> {
-        self.records
-            .iter()
-            .filter(|r| &r.path == path)
-            .max_by(|a, b| {
-                a.pp.unwrap_or(-1.0)
-                    .total_cmp(&b.pp.unwrap_or(-1.0))
-                    .then_with(|| a.accuracy.total_cmp(&b.accuracy))
-            })
     }
 }
 
@@ -455,6 +445,7 @@ impl App {
         let mut to_copy: Option<String> = None;
         let mut to_remove: Option<PathBuf> = None;
         let mut to_snooze: Option<PathBuf> = None;
+        let mut start_scan = false;
         let current_std = self
             .analysis()
             .and_then(|a| a.std_report.as_ref().map(|r| (a.path.clone(), r.clone())));
@@ -527,15 +518,33 @@ impl App {
         ui.add_space(px(4.));
 
         let (_, hist_best_pp, _, _) = self.std_history.summary();
+        // Build O(1) PB lookup map once per frame instead of linear-scanning std_history per row.
+        let mut pb_map: std::collections::HashMap<&std::path::Path, &StdScoreRecord> =
+            std::collections::HashMap::with_capacity(self.std_history.records.len().min(512));
+        for r in &self.std_history.records {
+            pb_map
+                .entry(r.path.as_path())
+                .and_modify(|cur| {
+                    let better = r
+                        .pp
+                        .unwrap_or(-1.0)
+                        .total_cmp(&cur.pp.unwrap_or(-1.0))
+                        .then_with(|| r.accuracy.total_cmp(&cur.accuracy));
+                    if better.is_gt() {
+                        *cur = r;
+                    }
+                })
+                .or_insert(r);
+        }
         let ref_pp = hist_best_pp
             .or_else(|| current_std.as_ref().and_then(|(_, r)| r.pp_milestones.last().map(|m| m.total * 0.85)));
         let ref_sr = current_std.as_ref().map(|(_, r)| r.stars);
-        let compute_indices = |pl: &StdPlaylist, hist: &StdHistory| -> Vec<usize> {
+        let compute_indices = |pl: &StdPlaylist| -> Vec<usize> {
             let mut list: Vec<usize> = pl
                 .filtered_indices()
                 .into_iter()
                 .filter(|&i| {
-                    let played = hist.best_for(&pl.entries[i].path).is_some();
+                    let played = pb_map.contains_key(pl.entries[i].path.as_path());
                     match pl.played_filter {
                         PlayedFilter::All => true,
                         PlayedFilter::Played => played,
@@ -547,7 +556,7 @@ impl App {
                         return true;
                     }
                     let e = &pl.entries[i];
-                    if let Some(pb_pp) = hist.best_for(&e.path).and_then(|pb| pb.pp) {
+                    if let Some(pb_pp) = pb_map.get(e.path.as_path()).and_then(|pb| pb.pp) {
                         if e.ss_pp > 0.0 && pb_pp >= e.ss_pp * 0.99 {
                             return false;
                         }
@@ -580,7 +589,7 @@ impl App {
             list
         };
 
-        let visible_for_pick = compute_indices(&self.std_playlist, &self.std_history);
+        let visible_for_pick = compute_indices(&self.std_playlist);
 
         ui.horizontal_wrapped(|ui| {
             let can_next = !visible_for_pick.is_empty();
@@ -628,7 +637,7 @@ impl App {
                 .on_hover_text("Scan osu!lazer (client.realm) and osu!stable (Songs) for osu!standard maps (stored separately in std_playlist.json)")
                 .clicked()
             {
-                self.start_std_scan();
+                start_scan = true;
             }
             let sort_lbl = format!("Sort: {}", self.std_playlist.sort.label());
             if theme::button(ui, &sort_lbl)
@@ -746,7 +755,39 @@ impl App {
                 });
             ui.add_space(px(3.));
         }
-        let indices = compute_indices(&self.std_playlist, &self.std_history);
+        let indices = visible_for_pick;
+        // Pin the currently picked map at the top (matching mania's Playlist window).
+        if let Some(picked_idx) = self
+            .std_playlist
+            .last_picked
+            .as_ref()
+            .and_then(|p| self.std_playlist.entries.iter().position(|e| &e.path == p))
+        {
+            let e = &self.std_playlist.entries[picked_idx];
+            let pick_bg = self.card_bgs.get_by_path(&e.path).cloned();
+            let frame = theme::card_frame(theme::ROW_CURRENT)
+                .stroke(Stroke::new(1.0, theme::CHIP_ON.gamma_multiply(0.7)));
+            theme::card_with_bg(ui, frame, pick_bg.as_ref(), |ui| {
+                ui.set_width((ui.available_width()).max(px(120.)));
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("→ {:.2}★", e.stars))
+                            .strong()
+                            .color(std_star_color(e.stars))
+                            .size(theme::small()),
+                    );
+                    let title = format!("{} - {} [{}]", e.artist, e.title, e.version);
+                    if ui
+                        .add(egui::Label::new(RichText::new(&title).strong().color(TEXT).size(theme::small())).truncate().sense(Sense::click()))
+                        .on_hover_text("Click to copy current pick to clipboard")
+                        .clicked()
+                    {
+                        to_copy = Some(e.search_text());
+                    }
+                });
+            });
+            ui.add_space(px(3.));
+        }
         if self.std_playlist.entries.is_empty() {
             theme::card(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = px(4.);
@@ -758,14 +799,17 @@ impl App {
                 theme::dim(ui, "No standard maps match the current filter.");
             });
         } else {
+            let shown_total = indices.len();
+            let cap = shown_total.min(MAX_SHOWN);
             ScrollArea::vertical()
                 .id_salt("std-playlist-rows")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = px(4.);
                 let row_width = ui.available_width();
-                for idx in indices {
+                for &idx in indices.iter().take(cap) {
                     let e = &self.std_playlist.entries[idx];
+                    let pb_opt = pb_map.get(e.path.as_path()).copied();
                     let is_picked = self.std_playlist.last_picked.as_ref() == Some(&e.path);
                     let stroke = if is_picked {
                         Stroke::new(1.0, ACCENT.gamma_multiply(0.8))
@@ -841,13 +885,13 @@ impl App {
                                     )
                                 };
                                 ui.add(egui::Label::new(RichText::new(meta).color(DIM).size(theme::small())).truncate());
-                                if !e.mods.is_empty() || self.std_history.best_for(&e.path).is_some() {
+                                if !e.mods.is_empty() || pb_opt.is_some() {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = px(6.);
                                         if !e.mods.is_empty() {
                                             ui.label(RichText::new(&e.mods).color(ACCENT).size(theme::small() * 0.9));
                                         }
-                                        if let Some(pb) = self.std_history.best_for(&e.path) {
+                                        if let Some(pb) = pb_opt {
                                             let pb_txt = match pb.pp {
                                                 Some(pp) => format!("PB {} {:.1}% {:.0}pp", pb.rank, pb.accuracy, pp),
                                                 None => format!("PB {} {:.1}%", pb.rank, pb.accuracy),
@@ -879,9 +923,20 @@ impl App {
                         });
                     });
                 }
+                if shown_total > MAX_SHOWN {
+                    theme::dim_small(
+                        ui,
+                        format!(
+                            "Showing top {MAX_SHOWN} of {shown_total} matching maps (Next & Random pick from all {shown_total})."
+                        ),
+                    );
+                }
             });
         }
 
+        if start_scan {
+            self.start_std_scan();
+        }
         if let Some(p) = to_snooze {
             self.std_playlist.snooze_12h(&p);
         }
