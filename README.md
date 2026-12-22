@@ -37,7 +37,7 @@ For every selected 4K beatmap, OsuLens runs the pure-Rust `ms-dan` crate on a ba
 
 - Shows the **official `osu!` star rating** (via `rosu-pp`, `lazer(true)`, rate-aware) right after `4K` and before ManiaScope's dan calculation.
 - Includes a **quick rate preview selector** (`Live` or `0.75x–1.50x`), **hardest 10s crux window** highlighting on the difficulty timeline, and **post-play MA ratio (`300g/300`) & judgement breakdown** on the result line.
-- Displays the **Reform (ISOR)** and **LN Course** badges directly in the title card alongside ManiaScope's own readout, and syncs official SR + 4K dan pills to the **tosu/OBS browser overlay** (`assets/overlay/DanLens/index.html`).
+- Displays the **Reform (ISOR)** and **LN Course** badges directly in the title card alongside ManiaScope's own readout, and syncs official SR + 4K dan pills to the **tosu/OBS browser overlay** (`assets/overlay/OsuLens/index.html`).
 - Persists 4K `ms-dan` analyses to `<cache>/dan4k_cache.json` and supports **Dan Filter** tier filtering and inline Reform labels on cached 4K cards in the **Playlist** window (with scrollable `Dan Skillsets` / `Dan Filter` menus and scrollable **Settings** tabs).
 - Resolves beatmap background images for both **osu!lazer** (`client.realm`) and **osu!stable** (`osu!.db` → `Songs/<folder>/<file>`, even when reading ManiaScope's content-addressed blob store), rendered on the window backdrop, the main window's title card, and **every card in the Playlist window** with rounded horizontal gradient scrims.
 
@@ -102,7 +102,7 @@ The compiled binary is written to `target/release/osulens.exe` (Windows) or `tar
 
 ### MinaCalc (`msd.exe` / `msd`)
 
-`tools/bin/msd.exe` (or `msd` / `msd-linux-x86_64` on Linux, or `DANLENS_MSD` env override; `.exe` can run via `wine` on non-Windows) is used for **Reform (MSD)** role breakdowns and the ISOR Ridge corrector. If unavailable, all SR-based estimators still run cleanly in SR-only mode.
+`tools/bin/msd.exe` (or `msd` / `msd-linux-x86_64` on Linux, or `OSULENS_MSD` env override; `.exe` can run via `wine` on non-Windows) is used for **Reform (MSD)** role breakdowns and the ISOR Ridge corrector. If unavailable, all SR-based estimators still run cleanly in SR-only mode.
 
 ---
 

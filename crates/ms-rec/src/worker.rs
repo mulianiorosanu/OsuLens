@@ -622,7 +622,7 @@ impl Worker {
         }
         if let Err(e) = self.dispatch(task) {
             eprintln!("recommendation task failed: {e}");
-            self.status("recommendation task failed (see danlens.log)");
+            self.status("recommendation task failed (see osulens.log)");
         }
         self.running = outer;
         let took = started.elapsed().as_secs_f64();

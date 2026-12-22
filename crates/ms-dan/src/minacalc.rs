@@ -73,7 +73,7 @@ impl MsdScores {
 fn find_msd_exe() -> Option<&'static PathBuf> {
     static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
     PATH.get_or_init(|| {
-        if let Ok(explicit) = std::env::var("DANLENS_MSD") {
+        if let Ok(explicit) = std::env::var("OSULENS_MSD") {
             let p = PathBuf::from(explicit);
             if p.is_file() {
                 return Some(p);

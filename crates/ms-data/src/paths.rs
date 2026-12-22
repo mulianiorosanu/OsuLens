@@ -97,7 +97,7 @@ pub fn remember_stable(game: &str) {
 /// The frozen September dump; only the calibration machine has one. `MS_DUMP` picks another bundle (the hard-play bundle,
 /// 2026-11-05) without touching this one.
 pub fn frozen() -> PathBuf {
-    std::env::var_os("MS_DUMP").map_or_else(|| home().join(".cache/danlens/dump"), PathBuf::from)
+    std::env::var_os("MS_DUMP").map_or_else(|| home().join(".cache/osulens/dump"), PathBuf::from)
 }
 
 /// A chart's copy in a dump folder, when it is that revision (no md5: any). Beatmap ids keep their map across revisions.
@@ -112,19 +112,19 @@ pub fn frozen_chart(bid: i64, md5: Option<&str>) -> Option<PathBuf> {
 }
 
 pub fn data() -> PathBuf {
-    if WINDOWS { win("LOCALAPPDATA", &["danlens"]) } else { home().join(".local/share/danlens") }
+    if WINDOWS { win("LOCALAPPDATA", &["osulens"]) } else { home().join(".local/share/osulens") }
 }
 
 pub fn cache() -> PathBuf {
-    if WINDOWS { win("LOCALAPPDATA", &["danlens", "cache"]) } else { home().join(".cache/danlens") }
+    if WINDOWS { win("LOCALAPPDATA", &["osulens", "cache"]) } else { home().join(".cache/osulens") }
 }
 
 pub fn config() -> PathBuf {
-    if WINDOWS { win("APPDATA", &["danlens"]) } else { home().join(".config/danlens") }
+    if WINDOWS { win("APPDATA", &["osulens"]) } else { home().join(".config/osulens") }
 }
 
 pub fn rec_dir() -> PathBuf {
-    env::var("DANLENS_REC").map_or_else(|_| data().join("rec"), |v| expand(&v))
+    env::var("OSULENS_REC").map_or_else(|_| data().join("rec"), |v| expand(&v))
 }
 
 pub fn rolling() -> PathBuf {

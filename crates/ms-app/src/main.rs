@@ -29,10 +29,10 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-/// A second launch raises the first instance's window. With DANLENS_REC set (another data folder: two versions side by side,
+/// A second launch raises the first instance's window. With OSULENS_REC set (another data folder: two versions side by side,
 /// tools/side-by-side.sh) the port follows that folder, so each folder has its own single instance.
 fn instance_port() -> u16 {
-    std::env::var("DANLENS_REC").map_or(24051, |p| 24100 + (p.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 900) as u16)
+    std::env::var("OSULENS_REC").map_or(24051, |p| 24100 + (p.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 900) as u16)
 }
 
 const ICON: &[u8] = include_bytes!("../../../assets/icon.png");
@@ -42,12 +42,12 @@ fn install_desktop() -> i32 {
     let (Ok(exe), Some(home)) = (std::env::current_exe(), std::env::var_os("HOME")) else { return 1 };
     // The XDG spec ignores an empty or relative value.
     let apps = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| std::path::Path::new(&home).join(".local/share"));
-    let (icon, entry) = (apps.join("icons/danlens.png"), apps.join("applications/danlens.desktop"));
+    let (icon, entry) = (apps.join("icons/osulens.png"), apps.join("applications/osulens.desktop"));
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(apps.join("icons"))?;
         std::fs::create_dir_all(apps.join("applications"))?;
         std::fs::write(&icon, ICON)?;
-        std::fs::write(&entry, format!(include_str!("../../../assets/danlens.desktop"), exe = exe.display(), icon = icon.display()))
+        std::fs::write(&entry, format!(include_str!("../../../assets/osulens.desktop"), exe = exe.display(), icon = icon.display()))
     };
     match write() {
         Ok(()) => { println!("{}", entry.display()); 0 }
@@ -59,13 +59,13 @@ fn lifecycle(message: &str) {
     println!("[{}] viewer pid={} {message}", ms_data::store::local_stamp(), std::process::id());
 }
 
-/// The windowed exe has no console: prints, panics and native warnings go to danlens.log (previous run:
-/// danlens.prev.log) in the cache folder.
+/// The windowed exe has no console: prints, panics and native warnings go to osulens.log (previous run:
+/// osulens.prev.log) in the cache folder.
 fn log_to_file() {
     let dir = cache();
-    let log = dir.join("danlens.log");
+    let log = dir.join("osulens.log");
     let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::rename(&log, dir.join("danlens.prev.log"));
+    let _ = std::fs::rename(&log, dir.join("osulens.prev.log"));
     let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(&log) else { return };
     #[cfg(unix)]
     {
@@ -242,14 +242,14 @@ impl eframe::App for Shell {
 
 /// `--side-by-side OLD_BINARY` (user 2026-11-12: "a way to run 2 different danlens versions at the same time to compare"):
 /// OLD runs on a copy of the data folder (files changed since the last copy are copied again), this build on the real one with
-/// DANLENS_REC set, so each has its own instance port. Settings in the config folder are shared.
+/// OSULENS_REC set, so each has its own instance port. Settings in the config folder are shared.
 fn side_by_side(args: &[String]) -> i32 {
     let Some(old) = args.first() else {
         eprintln!("usage: osulens --side-by-side OLD_BINARY");
         return 2;
     };
     let real = ms_data::paths::rec_dir();
-    let copy = ms_data::paths::data().with_file_name("danlens-side").join("rec");
+    let copy = ms_data::paths::data().with_file_name("osulens-side").join("rec");
     fn sync(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
         std::fs::create_dir_all(to)?;
         for e in std::fs::read_dir(from)?.flatten() {
@@ -268,7 +268,7 @@ fn side_by_side(args: &[String]) -> i32 {
         eprintln!("copy failed: {e}");
         return 1;
     }
-    let spawn = |bin: &std::ffi::OsStr, rec: &std::path::Path| std::process::Command::new(bin).env("DANLENS_REC", rec).spawn();
+    let spawn = |bin: &std::ffi::OsStr, rec: &std::path::Path| std::process::Command::new(bin).env("OSULENS_REC", rec).spawn();
     let me = std::env::current_exe().map(|p| p.into_os_string()).unwrap_or_else(|_| "danlens".into());
     match (spawn(old.as_ref(), &copy), spawn(&me, &real)) {
         (Ok(mut a), Ok(mut b)) => {
@@ -287,7 +287,7 @@ fn listen(mail: app::Mail) {
     std::thread::spawn(move || {
         for s in listener.incoming().flatten() {
             let mut hello = [0u8; 7];
-            if matches!((&s).read(&mut hello), Ok(7)) && &hello == b"danlens" {
+            if matches!((&s).read(&mut hello), Ok(7)) && &hello == b"osulens" {
                 mail.send(Msg::Raise);
             }
         }
@@ -304,7 +304,7 @@ fn main() {
         _ => {}
     }
     if let Ok(mut other) = TcpStream::connect(("127.0.0.1", instance_port())) {
-        let _ = other.write_all(b"danlens");
+        let _ = other.write_all(b"osulens");
         return; // single instance: the running window comes forward
     }
     log_to_file();

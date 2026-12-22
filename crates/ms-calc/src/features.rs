@@ -80,7 +80,7 @@ pub fn osu_stars(data: &[u8], rate: f64) -> Option<f64> {
 pub fn standard_params() -> Params {
     let model: Value = serde_json::from_str(include_str!("../../../calib/difficulty.json")).expect("difficulty.json");
     // MS_KNOBS (JSON): rule knobs for a calibration screen (open loop: the old constants re-tuned with each new system). The app
-    // never sets it; a screened pack goes to its own DANLENS_REC.
+    // never sets it; a screened pack goes to its own OSULENS_REC.
     let knobs = std::env::var("MS_KNOBS").ok().and_then(|k| serde_json::from_str(&k).ok()).unwrap_or(Value::Null);
     Params::new(model, &knobs).expect("difficulty.json parameters")
 }

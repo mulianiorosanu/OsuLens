@@ -118,7 +118,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         // SAFETY: nothing else in this binary reads these two.
         unsafe {
-            std::env::set_var("DANLENS_REC", &dir);
+            std::env::set_var("OSULENS_REC", &dir);
             std::env::set_var("DANLENS_RELEASE_URL", "http://127.0.0.1:1"); // never reaches anything
         }
         let folder = rolling().join("fixture");

@@ -49,7 +49,7 @@ pub struct StdResult {
     pub mean_ms: Option<f64>,
 }
 
-pub const DEBUG_ENV: &str = "DANLENS_DEBUG";
+pub const DEBUG_ENV: &str = "OSULENS_DEBUG";
 
 pub enum Msg {
     Watch(Event),

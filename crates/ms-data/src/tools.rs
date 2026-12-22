@@ -12,8 +12,8 @@ pub fn overlay_dir(exe: &Path) -> PathBuf {
 
 pub fn install_overlay(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join("index.html"), include_str!("../../../assets/overlay/DanLens/index.html"))?;
-    std::fs::write(dir.join("metadata.txt"), include_str!("../../../assets/overlay/DanLens/metadata.txt"))
+    std::fs::write(dir.join("index.html"), include_str!("../../../assets/overlay/OsuLens/index.html"))?;
+    std::fs::write(dir.join("metadata.txt"), include_str!("../../../assets/overlay/OsuLens/metadata.txt"))
 }
 
 /// state.json for the page; tmp + rename, so a fetch never reads half a file. A busy file skips one update.

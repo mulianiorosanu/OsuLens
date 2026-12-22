@@ -139,7 +139,7 @@ pub fn sandbox() -> PathBuf {
         unsafe {
             std::env::set_var("LAZER_DATA", &dir);
             std::env::set_var("STABLE_DATA", dir.join("stable"));
-            std::env::set_var("DANLENS_REC", dir.join("rec"));
+            std::env::set_var("OSULENS_REC", dir.join("rec"));
         }
         dir
     }).clone()
