@@ -828,20 +828,6 @@ impl App {
             {
                 self.std_playlist.tab = StdTab::Library;
             }
-            let sk_label = if self.std_playlist.skill == "All" {
-                "Skillsets".to_string()
-            } else {
-                format!("Skill: {}", self.std_playlist.skill)
-            };
-            ui.menu_button(sk_label, |ui| {
-                for &sk in SKILL_FILTERS {
-                    if ui.selectable_label(self.std_playlist.skill == sk, sk).clicked() {
-                        self.std_playlist.skill = sk.to_string();
-                        self.std_playlist.tab = StdTab::Library;
-                        ui.close();
-                    }
-                }
-            });
             if self.std_playlist.tab == StdTab::Pp {
                 ui.separator();
                 for &m in &["NM", "HD", "HR", "DT"] {
