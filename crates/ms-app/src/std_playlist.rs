@@ -1120,14 +1120,16 @@ impl App {
                 self.std_playlist.played_filter = pf.next();
             }
             ui.checkbox(&mut self.std_playlist.show_snoozed, "Snoozed");
+        });
+        {
             let count = visible_for_pick.len();
             let total = self.std_playlist.entries.len();
             let now_s = ms_data::store::now() as i64;
             let snoozed = self.std_playlist.entries.iter().filter(|e| e.snoozed_until > now_s).count();
             let label = if count > MAX_SHOWN {
-                format!("· {count} matching · top {MAX_SHOWN}")
+                format!("{count} matching · showing top {MAX_SHOWN}")
             } else {
-                format!("· {count}/{total} maps")
+                format!("{count} / {total} maps")
             };
             let tip = if snoozed > 0 {
                 format!("{count} matching of {total} indexed · {snoozed} snoozed")
@@ -1135,7 +1137,7 @@ impl App {
                 format!("{count} matching of {total} indexed")
             };
             theme::dim_small(ui, label).on_hover_text(tip);
-        });
+        }
         if self.std_playlist.scanning {
             let added = self.std_playlist.scan_added.load(std::sync::atomic::Ordering::Relaxed);
             theme::bar(ui, ((added % 500) as f32) / 500.0);
