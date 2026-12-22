@@ -1133,7 +1133,7 @@ impl App {
                     mark,
                     reform_tint,
                     format!("{} · {}", e.label, e.sublevel),
-                    format!("DP {:.2} · {} ruler", e.dp, e.ruler_used),
+                    format!("DP {:.2} · {}", e.dp, e.ruler_used),
                     format!("Reform (ISOR): blends star rating, 10s choke NPS, and MinaCalc MSD with pattern corrections to place the map on the Reform dan ladder.\nDP (Dan Points) is the continuous score; sublevels range Low (--) to High (++).\n\n{}{corr}", e.detail),
                 );
             }
@@ -1152,7 +1152,7 @@ impl App {
                     mark,
                     reform_tint,
                     format!("{} · {}", e.label, e.sublevel),
-                    format!("DP {:.2} · {} ruler", e.dp, e.ruler_used),
+                    format!("DP {:.2} · {}", e.dp, e.ruler_used),
                     format!("Reform (SR v3): legacy Sunny SR-based estimate with jack, stamina, and marathon adjustments.\n\n{}{corr}", e.detail),
                 );
             }
