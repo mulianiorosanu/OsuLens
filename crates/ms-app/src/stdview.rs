@@ -201,8 +201,8 @@ impl App {
         });
     }
 
-    fn std_timeline(&self, ui: &mut Ui, rep: &StdReport, height: f32) {
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    fn std_timeline(&mut self, ui: &mut Ui, rep: &StdReport, height: f32) {
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
         let p = ui.painter_at(rect.expand(px(2.)));
         p.rect_filled(rect, px(4.), Color32::from_black_alpha(60));
 
@@ -239,8 +239,22 @@ impl App {
             p.add(Shape::line(c_pts, Stroke::new(px(width), color)));
         };
 
-        draw_curve(&rep.aim_curve, AIM_COLOR.gamma_multiply(0.9), 1.6);
-        draw_curve(&rep.speed_curve, SPEED_COLOR.gamma_multiply(0.9), 1.6);
+        if self.std_show_combined_curve && pts.len() >= 2 {
+            let norm: Vec<f32> = pts.iter().map(|&v| (v / top).clamp(0.0, 1.0) as f32).collect();
+            draw_curve(&norm, TEXT.gamma_multiply(0.55), 1.3);
+        }
+        if self.std_show_aim_curve {
+            draw_curve(&rep.aim_curve, AIM_COLOR.gamma_multiply(0.9), 1.6);
+        }
+        if self.std_show_speed_curve {
+            draw_curve(&rep.speed_curve, SPEED_COLOR.gamma_multiply(0.9), 1.6);
+        }
+
+        response.context_menu(|ui| {
+            ui.checkbox(&mut self.std_show_aim_curve, "Aim strain curve");
+            ui.checkbox(&mut self.std_show_speed_curve, "Speed strain curve");
+            ui.checkbox(&mut self.std_show_combined_curve, "Combined strain curve");
+        });
 
         // Peak marker tick along the bottom edge.
         let peak_idx = (0..pts.len())
