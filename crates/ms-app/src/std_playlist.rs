@@ -33,6 +33,7 @@ pub enum StdTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum StdSort {
     #[default]
+    Recommended,
     Recent,
     Stars,
     Bpm,
@@ -43,6 +44,7 @@ pub enum StdSort {
 impl StdSort {
     pub fn label(self) -> &'static str {
         match self {
+            StdSort::Recommended => "PP Fit",
             StdSort::Recent => "Recent",
             StdSort::Stars => "Stars",
             StdSort::Bpm => "BPM",
@@ -53,11 +55,12 @@ impl StdSort {
 
     pub fn next(self) -> Self {
         match self {
-            StdSort::Recent => StdSort::Stars,
+            StdSort::Recommended => StdSort::Stars,
             StdSort::Stars => StdSort::Bpm,
             StdSort::Bpm => StdSort::Pp,
-            StdSort::Pp => StdSort::Title,
-            StdSort::Title => StdSort::Recent,
+            StdSort::Pp => StdSort::Recent,
+            StdSort::Recent => StdSort::Title,
+            StdSort::Title => StdSort::Recommended,
         }
     }
 }
@@ -366,7 +369,7 @@ impl StdPlaylist {
             .map(|(i, _)| i)
             .collect();
         match self.sort {
-            StdSort::Recent => idx.sort_by(|&a, &b| self.entries[b].added_at.cmp(&self.entries[a].added_at)),
+            StdSort::Recommended | StdSort::Recent => idx.sort_by(|&a, &b| self.entries[b].added_at.cmp(&self.entries[a].added_at)),
             StdSort::Stars => idx.sort_by(|&a, &b| self.entries[b].stars.total_cmp(&self.entries[a].stars)),
             StdSort::Bpm => idx.sort_by(|&a, &b| self.entries[b].bpm_main.total_cmp(&self.entries[a].bpm_main)),
             StdSort::Pp => idx.sort_by(|&a, &b| self.entries[b].ss_pp.total_cmp(&self.entries[a].ss_pp)),
@@ -380,9 +383,8 @@ impl StdPlaylist {
         idx
     }
 
-    /// Cycle through filtered maps (simple deterministic next after `last_picked`).
-    pub fn pick_next(&mut self) -> Option<StdPlaylistEntry> {
-        let filtered = self.filtered_indices();
+    /// Cycle through the given filtered indices (simple deterministic next after `last_picked`).
+    pub fn pick_next_from(&mut self, filtered: &[usize]) -> Option<StdPlaylistEntry> {
         if filtered.is_empty() {
             return None;
         }
@@ -396,9 +398,8 @@ impl StdPlaylist {
         Some(picked)
     }
 
-    /// Pick a pseudo-random matching map (avoiding repeating `last_picked` when possible).
-    pub fn pick_random(&mut self) -> Option<StdPlaylistEntry> {
-        let filtered = self.filtered_indices();
+    /// Pick a pseudo-random map from the given filtered indices (avoiding repeating `last_picked` when possible).
+    pub fn pick_random_from(&mut self, filtered: &[usize]) -> Option<StdPlaylistEntry> {
         if filtered.is_empty() {
             return None;
         }
@@ -525,14 +526,72 @@ impl App {
         });
         ui.add_space(px(4.));
 
+        let (_, hist_best_pp, _, _) = self.std_history.summary();
+        let ref_pp = hist_best_pp
+            .or_else(|| current_std.as_ref().and_then(|(_, r)| r.pp_milestones.last().map(|m| m.total * 0.85)));
+        let ref_sr = current_std.as_ref().map(|(_, r)| r.stars);
+        let compute_indices = |pl: &StdPlaylist, hist: &StdHistory| -> Vec<usize> {
+            let mut list: Vec<usize> = pl
+                .filtered_indices()
+                .into_iter()
+                .filter(|&i| {
+                    let played = hist.best_for(&pl.entries[i].path).is_some();
+                    match pl.played_filter {
+                        PlayedFilter::All => true,
+                        PlayedFilter::Played => played,
+                        PlayedFilter::Unplayed => !played,
+                    }
+                })
+                .filter(|&i| {
+                    if pl.tab != StdTab::Pp {
+                        return true;
+                    }
+                    let e = &pl.entries[i];
+                    if let Some(pb_pp) = hist.best_for(&e.path).and_then(|pb| pb.pp) {
+                        if e.ss_pp > 0.0 && pb_pp >= e.ss_pp * 0.99 {
+                            return false;
+                        }
+                    }
+                    true
+                })
+                .collect();
+            if pl.sort == StdSort::Recommended {
+                let target_pp = ref_pp.unwrap_or(0.0);
+                list.sort_by(|&a, &b| {
+                    let score = |i: usize| -> f64 {
+                        let e = &pl.entries[i];
+                        let est_98 = e.ss_pp * 0.85;
+                        if target_pp > 10.0 {
+                            let gain = est_98 - target_pp;
+                            if gain >= -target_pp * 0.15 {
+                                -gain.abs() + if gain > 0.0 { 15.0 } else { 0.0 }
+                            } else {
+                                -1000.0 + est_98
+                            }
+                        } else if let Some(sr) = ref_sr {
+                            -(e.stars - sr).abs()
+                        } else {
+                            e.ss_pp
+                        }
+                    };
+                    score(b).total_cmp(&score(a))
+                });
+            }
+            list
+        };
+
+        let visible_for_pick = compute_indices(&self.std_playlist, &self.std_history);
+
         ui.horizontal_wrapped(|ui| {
-            let can_next = !self.std_playlist.filtered_indices().is_empty();
+            let can_next = !visible_for_pick.is_empty();
             let next_resp = ui
                 .add_enabled(can_next, theme::Btn::new("Next").primary())
                 .on_hover_text("Copy the next matching standard map to clipboard.\nRight-click: snooze current pick for 12 h.");
             if next_resp.clicked() {
-                if let Some(entry) = self.std_playlist.pick_next() {
-                    to_copy = Some(entry.search_text());
+                if let Some(entry) = self.std_playlist.pick_next_from(&visible_for_pick) {
+                    let txt = entry.search_text();
+                    self.std_playlist.scan_status = format!("Copied: {txt}");
+                    to_copy = Some(txt);
                 }
             }
             next_resp.context_menu(|ui| {
@@ -549,8 +608,10 @@ impl App {
                 .on_hover_text("Pick a random matching standard map")
                 .clicked()
             {
-                if let Some(entry) = self.std_playlist.pick_random() {
-                    to_copy = Some(entry.search_text());
+                if let Some(entry) = self.std_playlist.pick_random_from(&visible_for_pick) {
+                    let txt = entry.search_text();
+                    self.std_playlist.scan_status = format!("Copied: {txt}");
+                    to_copy = Some(txt);
                 }
             }
             if let Some((ref path, ref rep)) = current_std {
@@ -586,7 +647,7 @@ impl App {
             }
             ui.checkbox(&mut self.std_playlist.show_snoozed, "Snoozed");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let count = self.std_playlist.filtered_indices().len();
+                let count = visible_for_pick.len();
                 let total = self.std_playlist.entries.len();
                 theme::dim_small(ui, format!("{count}/{total} maps"));
             });
@@ -597,10 +658,11 @@ impl App {
 
         ui.add_space(px(4.));
         ui.horizontal(|ui| {
+            let sr_w = px(138.);
             ui.add(
                 egui::TextEdit::singleline(&mut self.std_playlist.query)
                     .hint_text("Filter title, artist, mapper, skill…")
-                    .desired_width((ui.available_width() - px(140.)).max(px(120.))),
+                    .desired_width((ui.available_width() - sr_w).max(px(100.))),
             );
             ui.label(RichText::new("★").color(DIM).size(theme::small()));
             ui.add(egui::DragValue::new(&mut self.std_playlist.min_sr).range(0.0..=12.0).speed(0.1).max_decimals(1));
@@ -609,20 +671,16 @@ impl App {
         });
 
         ui.add_space(px(3.));
-        ScrollArea::horizontal()
-            .id_salt("std-skill-chips")
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = px(4.);
-                    for &sk in SKILL_FILTERS {
-                        let active = self.std_playlist.skill == sk;
-                        if ui.add(theme::Btn::new(sk).selected(active)).clicked() {
-                            self.std_playlist.skill = sk.to_string();
-                        }
-                    }
-                });
-            });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = px(4.);
+            ui.spacing_mut().item_spacing.y = px(3.);
+            for &sk in SKILL_FILTERS {
+                let active = self.std_playlist.skill == sk;
+                if ui.add(theme::Btn::new(sk).selected(active)).clicked() {
+                    self.std_playlist.skill = sk.to_string();
+                }
+            }
+        });
 
         ui.add_space(px(5.));
         let (total_plays, best_pp, avg_acc, avg_ur) = self.std_history.summary();
@@ -688,62 +746,7 @@ impl App {
                 });
             ui.add_space(px(3.));
         }
-        let (_, hist_best_pp, _, _) = self.std_history.summary();
-        let ref_pp = hist_best_pp
-            .or_else(|| current_std.as_ref().and_then(|(_, r)| r.pp_milestones.last().map(|m| m.total * 0.85)));
-        let ref_sr = current_std.as_ref().map(|(_, r)| r.stars);
-        let mut indices: Vec<usize> = self
-            .std_playlist
-            .filtered_indices()
-            .into_iter()
-            .filter(|&i| {
-                let e = &self.std_playlist.entries[i];
-                let pb = self.std_history.best_for(&e.path);
-                let played = pb.is_some();
-                match self.std_playlist.played_filter {
-                    PlayedFilter::All => true,
-                    PlayedFilter::Played => played,
-                    PlayedFilter::Unplayed => !played,
-                }
-            })
-            .filter(|&i| {
-                if self.std_playlist.tab != StdTab::Pp {
-                    return true;
-                }
-                let e = &self.std_playlist.entries[i];
-                // Exclude maps where the player's PB is already >= 99% of SS PP.
-                if let Some(pb_pp) = self.std_history.best_for(&e.path).and_then(|pb| pb.pp) {
-                    if e.ss_pp > 0.0 && pb_pp >= e.ss_pp * 0.99 {
-                        return false;
-                    }
-                }
-                true
-            })
-            .collect();
-        if self.std_playlist.tab == StdTab::Pp {
-            // Sort farmable maps closest to achievable PP target (~98% FC estimate vs best PP / current SR).
-            let target_pp = ref_pp.unwrap_or(0.0);
-            indices.sort_by(|&a, &b| {
-                let score = |i: usize| -> f64 {
-                    let e = &self.std_playlist.entries[i];
-                    let est_98 = e.ss_pp * 0.85;
-                    if target_pp > 10.0 {
-                        let gain = est_98 - target_pp;
-                        // Prefer maps slightly above target PP (0..+35%), then below target.
-                        if gain >= -target_pp * 0.15 {
-                            -gain.abs() + if gain > 0.0 { 15.0 } else { 0.0 }
-                        } else {
-                            -1000.0 + est_98
-                        }
-                    } else if let Some(sr) = ref_sr {
-                        -(e.stars - sr).abs()
-                    } else {
-                        e.ss_pp
-                    }
-                };
-                score(b).total_cmp(&score(a))
-            });
-        }
+        let indices = compute_indices(&self.std_playlist, &self.std_history);
         if self.std_playlist.entries.is_empty() {
             theme::card(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = px(4.);
@@ -755,8 +758,12 @@ impl App {
                 theme::dim(ui, "No standard maps match the current filter.");
             });
         } else {
-            ScrollArea::vertical().id_salt("std-playlist-rows").show(ui, |ui| {
+            ScrollArea::vertical()
+                .id_salt("std-playlist-rows")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = px(4.);
+                let row_width = ui.available_width();
                 for idx in indices {
                     let e = &self.std_playlist.entries[idx];
                     let is_picked = self.std_playlist.last_picked.as_ref() == Some(&e.path);
@@ -768,15 +775,23 @@ impl App {
                     let row_bg = self.card_bgs.get_by_path(&e.path).cloned();
                     let frame = theme::card_frame(theme::CARD).stroke(stroke);
                     theme::card_with_bg(ui, frame, row_bg.as_ref(), |ui| {
-                        ui.set_width(ui.available_width());
+                        ui.set_width((row_width - px(20.)).max(px(120.)));
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!("{:.2}★", e.stars))
-                                    .strong()
-                                    .color(std_star_color(e.stars))
-                                    .size(theme::body()),
-                            );
-                            ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.x = px(6.);
+                            // Fixed-width star column on the left.
+                            ui.allocate_ui_with_layout(egui::vec2(px(46.), px(20.)), Layout::left_to_right(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(format!("{:.2}★", e.stars))
+                                        .strong()
+                                        .color(std_star_color(e.stars))
+                                        .size(theme::body()),
+                                );
+                            });
+                            // Reserve right-side action buttons FIRST so middle text never overlaps them.
+                            let right_reserve = px(if e.bid.is_some() { 54. } else { 22. });
+                            let mid_w = (ui.available_width() - right_reserve).max(px(60.));
+                            ui.allocate_ui_with_layout(egui::vec2(mid_w, 0.0), Layout::top_down(Align::Min), |ui| {
+                                ui.set_max_width(mid_w);
                                 ui.spacing_mut().item_spacing.y = px(1.);
                                 let title = format!("{} - {} [{}]", e.artist, e.title, e.version);
                                 let resp = ui.add(
@@ -786,8 +801,10 @@ impl App {
                                 );
                                 let resp = resp.on_hover_text("Click to copy for osu! song search\nRight-click: snooze or remove.");
                                 if resp.clicked() {
-                                    to_copy = Some(e.search_text());
+                                    let txt = e.search_text();
                                     self.std_playlist.last_picked = Some(e.path.clone());
+                                    self.std_playlist.scan_status = format!("Copied: {txt}");
+                                    to_copy = Some(txt);
                                 }
                                 resp.context_menu(|ui| {
                                     if ui.button("Snooze 12 h").clicked() {
@@ -823,9 +840,25 @@ impl App {
                                         e.ss_pp
                                     )
                                 };
-                                theme::dim_small(ui, meta);
+                                ui.add(egui::Label::new(RichText::new(meta).color(DIM).size(theme::small())).truncate());
+                                if !e.mods.is_empty() || self.std_history.best_for(&e.path).is_some() {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = px(6.);
+                                        if !e.mods.is_empty() {
+                                            ui.label(RichText::new(&e.mods).color(ACCENT).size(theme::small() * 0.9));
+                                        }
+                                        if let Some(pb) = self.std_history.best_for(&e.path) {
+                                            let pb_txt = match pb.pp {
+                                                Some(pp) => format!("PB {} {:.1}% {:.0}pp", pb.rank, pb.accuracy, pp),
+                                                None => format!("PB {} {:.1}%", pb.rank, pb.accuracy),
+                                            };
+                                            ui.label(RichText::new(pb_txt).color(Color32::from_rgb(0x4a, 0xde, 0x80)).size(theme::small() * 0.9));
+                                        }
+                                    });
+                                }
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = px(4.);
                                 if ui
                                     .add(egui::Button::new(RichText::new("×").color(DIM)).frame(false))
                                     .on_hover_text("Remove from standard playlist")
@@ -841,16 +874,6 @@ impl App {
                                     {
                                         ms_rec::navigation::open_beatmap_page(bid, &self.units.client);
                                     }
-                                }
-                                if !e.mods.is_empty() {
-                                    ui.label(RichText::new(&e.mods).color(ACCENT).size(theme::small()));
-                                }
-                                if let Some(pb) = self.std_history.best_for(&e.path) {
-                                    let pb_txt = match pb.pp {
-                                        Some(pp) => format!("PB {} {:.1}% {:.0}pp", pb.rank, pb.accuracy, pp),
-                                        None => format!("PB {} {:.1}%", pb.rank, pb.accuracy),
-                                    };
-                                    ui.label(RichText::new(pb_txt).color(Color32::from_rgb(0x4a, 0xde, 0x80)).size(theme::small() * 0.9));
                                 }
                             });
                         });
