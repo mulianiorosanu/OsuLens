@@ -446,10 +446,10 @@ impl App {
                     self.std_playlist.record(path.clone(), rep);
                 }
             }
-            let scan_lbl = if self.std_playlist.scanning { "Scanning…" } else { "Scan Songs" };
+            let scan_lbl = if self.std_playlist.scanning { "Scanning…" } else { "Scan Library" };
             if ui
                 .add_enabled(!self.std_playlist.scanning, theme::Btn::new(scan_lbl))
-                .on_hover_text("Scan osu!stable Songs folder for osu!standard maps (stored separately in std_playlist.json)")
+                .on_hover_text("Scan osu!lazer (client.realm) and osu!stable (Songs) for osu!standard maps (stored separately in std_playlist.json)")
                 .clicked()
             {
                 self.start_std_scan();
@@ -617,7 +617,7 @@ impl App {
         }
     }
 
-    /// Scan osu!stable's Songs folder on a background thread for osu!standard maps (capped at 500 new maps per run).
+    /// Scan osu!lazer (`client.realm`) and osu!stable (`Songs`) on a background thread for osu!standard maps (capped at 500 new maps per run).
     fn start_std_scan(&mut self) {
         if self.std_playlist.scanning {
             return;
@@ -626,12 +626,48 @@ impl App {
             self.std_playlist.entries.iter().map(|e| e.path.clone()).collect();
         let mail = self.mail.clone();
         self.std_playlist.scanning = true;
-        self.std_playlist.scan_status = "Scanning osu!stable Songs folder…".to_string();
+        self.std_playlist.scan_status = "Scanning osu! library for standard maps…".to_string();
         std::thread::Builder::new()
             .name("std-scan".into())
             .spawn(move || {
-                let songs = ms_data::imports::stable_songs(&ms_data::paths::stable_data());
+                const MAX_NEW: usize = 500;
                 let mut added = 0usize;
+                let mut seen = existing;
+                let mut try_add = |p: PathBuf| -> bool {
+                    if seen.contains(&p) || ms_std::read_osu_mode(&p) != Some(0) {
+                        return false;
+                    }
+                    let Ok(bytes) = std::fs::read(&p) else { return false };
+                    let Ok(rep) = ms_std::analyze_bytes(&bytes, 1.0, "") else { return false };
+                    seen.insert(p.clone());
+                    mail.send(crate::app::Msg::StdScanEntry(Box::new(
+                        StdPlaylistEntry::from_report(p, &rep),
+                    )));
+                    added += 1;
+                    added >= MAX_NEW
+                };
+
+                // 1. osu!lazer (client.realm -> files/a/ab/sha256)
+                let lazer = ms_data::paths::lazer_data();
+                if lazer.join("client.realm").is_file() {
+                    if let Ok(rows) = ms_data::imports::snapshot(None, true, None) {
+                        let files_root = lazer.join("files");
+                        for row in rows {
+                            let Some(sha) = row.get("map").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+                                continue;
+                            };
+                            if let Some(p) = ms_data::paths::local_file(sha, &files_root).filter(|p| p.is_file()) {
+                                if try_add(p) {
+                                    mail.send(crate::app::Msg::StdScanDone(added));
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. osu!stable (Songs folder)
+                let songs = ms_data::imports::stable_songs(&ms_data::paths::stable_data());
                 if let Ok(dirs) = std::fs::read_dir(&songs) {
                     'outer: for dir in dirs.flatten() {
                         let Ok(files) = std::fs::read_dir(dir.path()) else { continue };
@@ -640,21 +676,8 @@ impl App {
                             if p.extension().and_then(|s| s.to_str()).is_none_or(|ext| !ext.eq_ignore_ascii_case("osu")) {
                                 continue;
                             }
-                            if existing.contains(&p) {
-                                continue;
-                            }
-                            if ms_std::read_osu_mode(&p) != Some(0) {
-                                continue;
-                            }
-                            let Ok(bytes) = std::fs::read(&p) else { continue };
-                            if let Ok(rep) = ms_std::analyze_bytes(&bytes, 1.0, "") {
-                                mail.send(crate::app::Msg::StdScanEntry(Box::new(
-                                    StdPlaylistEntry::from_report(p, &rep),
-                                )));
-                                added += 1;
-                                if added >= 500 {
-                                    break 'outer;
-                                }
+                            if try_add(p) {
+                                break 'outer;
                             }
                         }
                     }
