@@ -368,9 +368,10 @@ fn classify_skills(r: &StdReport, times: &[f64], rate: f64) -> (String, Vec<Skil
         push(&mut skills, "Burst / FC", 0.38 + (1.0 - r.slider_factor) * 0.75 + speed_ratio * 0.35);
     }
 
-    // Tech / Slider Tech
-    let tech_score = (1.0 - r.slider_factor) * 3.6 + slider_ratio * 0.32 + (r.aim_difficult_sliders / 8.0).min(0.45);
-    if tech_score >= 0.40 || r.slider_factor < 0.92 {
+    // Tech / Slider Tech — weight true slider difficulty (`slider_factor` drop) over raw slider count
+    let slider_diff_drop = (1.0 - r.slider_factor).max(0.0);
+    let tech_score = slider_diff_drop * 4.2 + (r.aim_difficult_sliders / 10.0).min(0.45) + slider_ratio * 0.12;
+    if r.slider_factor < 0.92 || (slider_diff_drop >= 0.05 && tech_score >= 0.42) {
         push(&mut skills, "Tech / Slider", tech_score);
     }
 
@@ -748,5 +749,60 @@ SliderMultiplier:1.8
         let choke = compute_play_pp(SAMPLE_STD.as_bytes(), 1.0, "HD+HR", 6, 1, 0, 1, 4).expect("choke pp");
         assert_eq!(choke.map_max_combo, 8);
         assert!(choke.fc_pp >= choke.pp);
+    }
+
+    #[test]
+    fn classifies_normal_slider_map_vs_true_tech_and_stream() {
+        let normal_hard = StdReport {
+            stars: 3.1,
+            aim: 1.63,
+            speed: 1.36,
+            slider_factor: 0.958,
+            aim_difficult_sliders: 2.0,
+            n_circles: 153,
+            n_sliders: 137,
+            n_objects: 294,
+            cs: 5.0,
+            ar: 6.0,
+            bpm: BpmStats { min: 119.0, main: 122.0, max: 122.0 },
+            ..StdReport::default()
+        };
+        let (primary, _, _) = classify_skills(&normal_hard, &[], 1.0);
+        assert_eq!(primary, "Aim / Jump");
+
+        let tech = StdReport {
+            stars: 6.4,
+            aim: 3.1,
+            speed: 2.7,
+            slider_factor: 0.82,
+            aim_difficult_sliders: 9.0,
+            n_sliders: 280,
+            n_objects: 500,
+            cs: 4.0,
+            ar: 9.3,
+            bpm: BpmStats { min: 175.0, main: 175.0, max: 175.0 },
+            ..StdReport::default()
+        };
+        let (primary_tech, _, tags_tech) = classify_skills(&tech, &[], 1.0);
+        assert_eq!(primary_tech, "Tech / Slider");
+        assert!(tags_tech.iter().any(|t| t == "Sliders"));
+
+        let stream_times: Vec<f64> = (0..60).map(|i| i as f64 * 81.0).collect(); // ~185 BPM 1/4
+        let stream = StdReport {
+            stars: 6.8,
+            aim: 2.6,
+            speed: 4.2,
+            slider_factor: 0.97,
+            speed_difficult_strains: 18.0,
+            n_circles: 600,
+            n_objects: 600,
+            cs: 6.5,
+            ar: 9.5,
+            bpm: BpmStats { min: 185.0, main: 185.0, max: 185.0 },
+            ..StdReport::default()
+        };
+        let (primary_stream, skills_stream, _) = classify_skills(&stream, &stream_times, 1.0);
+        assert_eq!(primary_stream, "Stream");
+        assert!(skills_stream.iter().any(|s| s.label == "Precision"));
     }
 }
