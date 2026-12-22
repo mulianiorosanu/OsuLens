@@ -849,27 +849,83 @@ impl App {
         }
         let mut state = json!({});
         if let Some(a) = self.analysis() {
-            let step = (a.timeline.len() / 120).max(1);
-            let dan = self.s.display.info.then(|| a.dan()).flatten();
-            state = json!({"title": a.title, "artist": a.artist, "version": format!("[{}]  {}", a.version, a.creator), "rating": ms_rec::shown::stars(a.keys, a.overall), "osu_stars": a.osu_stars, "context": fmt::context(a, dan.as_deref(), ""), "nps": a.nps,
-                           "ln": (100. * a.ln_notes / a.notes.max(1) as f64).round(), "skills": a.entries.iter().take(self.s.display.skills).map(|e| json!({"name": e.name, "tags": e.tags, "rating": ms_rec::shown::stars(a.keys, e.rating)})).collect::<Vec<_>>(),
-                           "timeline": a.timeline.chunks(step).map(|c| c.iter().copied().fold(f64::MIN, f64::max)).collect::<Vec<_>>(),
-                           "dan4k": a.dan_report.as_ref().map(|r| json!({
-                               "sunny_sr": r.sunny_sr,
-                               "choke_10s_nps": r.choke_10s_nps,
-                               "family": r.family,
-                               "ln_route": r.ln_route,
-                               "reform_isor": r.reform_isor.as_ref().map(|e| json!({"label": e.label, "short": e.short, "sublevel": e.sublevel, "dp": e.dp})),
-                               "ln_course": r.ln_course.as_ref().map(|e| json!({"label": e.label, "short": e.short, "dp": e.dp})),
-                           }))});
+            if let Some(rep) = &a.std_report {
+                let last_play = self.std_result.as_ref().filter(|r| r.path == a.path).map(|r| {
+                    json!({
+                        "rank": r.rank,
+                        "accuracy": r.accuracy,
+                        "mods": r.mods,
+                        "combo": r.combo,
+                        "max_combo": r.max_combo,
+                        "n300": r.n300,
+                        "n100": r.n100,
+                        "n50": r.n50,
+                        "n_miss": r.n_miss,
+                        "ur": r.ur,
+                        "mean_ms": r.mean_ms,
+                        "pp": r.play_pp.as_ref().map(|p| p.pp),
+                        "fc_pp": r.play_pp.as_ref().map(|p| p.fc_pp),
+                    })
+                });
+                state = json!({
+                    "mode": "osu",
+                    "title": a.title,
+                    "artist": a.artist,
+                    "version": format!("[{}]  {}", a.version, a.creator),
+                    "stars": rep.stars,
+                    "rating": rep.stars,
+                    "osu_stars": rep.stars,
+                    "ar": rep.ar,
+                    "cs": rep.cs,
+                    "od": rep.od,
+                    "hp": rep.hp,
+                    "bpm": { "min": rep.bpm.min, "main": rep.bpm.main, "max": rep.bpm.max },
+                    "drain_secs": rep.drain_secs,
+                    "mods": rep.mods,
+                    "rate": rep.rate,
+                    "primary_skill": rep.primary_skill,
+                    "skills": rep.skills.iter().map(|s| json!({ "name": s.label, "score": s.score })).collect::<Vec<_>>(),
+                    "summary_tags": rep.summary_tags,
+                    "aim_share": rep.aim_share,
+                    "pp_milestones": rep.pp_milestones.iter().map(|m| json!({
+                        "acc": m.acc,
+                        "total": m.total,
+                        "aim": m.aim,
+                        "speed": m.speed,
+                        "acc_pp": m.acc_pp,
+                        "fl": m.fl,
+                    })).collect::<Vec<_>>(),
+                    "timeline": rep.timeline,
+                    "aim_curve": rep.aim_curve,
+                    "speed_curve": rep.speed_curve,
+                    "std_result": last_play,
+                });
+            } else {
+                let step = (a.timeline.len() / 120).max(1);
+                let dan = self.s.display.info.then(|| a.dan()).flatten();
+                state = json!({"mode": "mania", "title": a.title, "artist": a.artist, "version": format!("[{}]  {}", a.version, a.creator), "rating": ms_rec::shown::stars(a.keys, a.overall), "osu_stars": a.osu_stars, "context": fmt::context(a, dan.as_deref(), ""), "nps": a.nps,
+                               "ln": (100. * a.ln_notes / a.notes.max(1) as f64).round(), "skills": a.entries.iter().take(self.s.display.skills).map(|e| json!({"name": e.name, "tags": e.tags, "rating": ms_rec::shown::stars(a.keys, e.rating)})).collect::<Vec<_>>(),
+                               "timeline": a.timeline.chunks(step).map(|c| c.iter().copied().fold(f64::MIN, f64::max)).collect::<Vec<_>>(),
+                               "dan4k": a.dan_report.as_ref().map(|r| json!({
+                                   "sunny_sr": r.sunny_sr,
+                                   "choke_10s_nps": r.choke_10s_nps,
+                                   "family": r.family,
+                                   "ln_route": r.ln_route,
+                                   "reform_isor": r.reform_isor.as_ref().map(|e| json!({"label": e.label, "short": e.short, "sublevel": e.sublevel, "dp": e.dp})),
+                                   "ln_course": r.ln_course.as_ref().map(|e| json!({"label": e.label, "short": e.short, "dp": e.dp})),
+                               }))});
+            }
         }
-        if let Some(c) = &self.card {
-            state["expected"] = json!(format!("~{:.1}%", 100. * self.units.acc(c.acc_mid)));
-            let notes: Vec<String> = c.random.then(|| "≈ with Random".to_string()).into_iter().collect();
-            state["form"] = json!(notes.join(" · "));
-        }
-        if let Some(p) = &self.views[self.mode()].target {
-            state["pick"] = json!({"title": p.title, "expected": format!("~{:.1}%", 100. * self.units.acc(fmt::pick_acc(p, &self.obs, self.card.as_deref()))), "set": format!("{:.2}× {}", p.rate, fmt::wanted_mod(p.rate))});
+        let is_std = self.analysis().is_some_and(|a| a.std_report.is_some());
+        if !is_std {
+            if let Some(c) = &self.card {
+                state["expected"] = json!(format!("~{:.1}%", 100. * self.units.acc(c.acc_mid)));
+                let notes: Vec<String> = c.random.then(|| "≈ with Random".to_string()).into_iter().collect();
+                state["form"] = json!(notes.join(" · "));
+            }
+            if let Some(p) = &self.views[self.mode()].target {
+                state["pick"] = json!({"title": p.title, "expected": format!("~{:.1}%", 100. * self.units.acc(fmt::pick_acc(p, &self.obs, self.card.as_deref()))), "set": format!("{:.2}× {}", p.rate, fmt::wanted_mod(p.rate))});
+            }
         }
         // Only a tosu the player runs themselves: DanLens no longer needs one.
         let Some(dir) = ms_rec::navigation::running_tosu().map(|exe| ms_data::tools::overlay_dir(&exe)) else { return };
@@ -903,6 +959,7 @@ impl App {
                 Msg::StdPlay(res) => {
                     if self.std_result.as_ref().is_some_and(|cur| cur.path == res.path && cur.combo == res.combo && cur.n300 == res.n300 && cur.n_miss == res.n_miss) {
                         self.std_result = Some(res);
+                        self.overlay_update();
                     }
                 }
                 Msg::Raise => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
