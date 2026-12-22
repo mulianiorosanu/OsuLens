@@ -264,6 +264,8 @@ pub struct StdPlaylist {
     pub show_snoozed: bool,
     pub scanning: bool,
     pub scan_status: String,
+    pub scan_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub scan_added: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     dirty: bool,
 }
 
@@ -296,6 +298,8 @@ impl StdPlaylist {
             show_snoozed: false,
             scanning: false,
             scan_status: String::new(),
+            scan_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            scan_added: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             dirty: false,
         }
     }
@@ -631,10 +635,18 @@ impl App {
                     self.std_playlist.record(path.clone(), rep);
                 }
             }
-            let scan_lbl = if self.std_playlist.scanning { "Scanning…" } else { "Scan Library" };
-            if ui
-                .add_enabled(!self.std_playlist.scanning, theme::Btn::new(scan_lbl))
-                .on_hover_text("Scan osu!lazer (client.realm) and osu!stable (Songs) for osu!standard maps (stored separately in std_playlist.json)")
+            if self.std_playlist.scanning {
+                let added = self.std_playlist.scan_added.load(std::sync::atomic::Ordering::Relaxed);
+                if ui
+                    .add(theme::Btn::new(format!("Cancel ({added})")))
+                    .on_hover_text("Stop scanning the osu! library")
+                    .clicked()
+                {
+                    self.std_playlist.scan_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            } else if ui
+                .add(theme::Btn::new("Scan Library"))
+                .on_hover_text("Scan osu!lazer (client.realm) and osu!stable (Songs) for osu!standard maps (stored separately)")
                 .clicked()
             {
                 start_scan = true;
@@ -661,6 +673,10 @@ impl App {
                 theme::dim_small(ui, format!("{count}/{total} maps"));
             });
         });
+        if self.std_playlist.scanning {
+            let added = self.std_playlist.scan_added.load(std::sync::atomic::Ordering::Relaxed);
+            theme::bar(ui, ((added % 500) as f32) / 500.0);
+        }
         if !self.std_playlist.scan_status.is_empty() {
             theme::dim_small(ui, &self.std_playlist.scan_status);
         }
@@ -953,6 +969,10 @@ impl App {
         let existing: std::collections::HashSet<PathBuf> =
             self.std_playlist.entries.iter().map(|e| e.path.clone()).collect();
         let mail = self.mail.clone();
+        self.std_playlist.scan_cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+        self.std_playlist.scan_added.store(0, std::sync::atomic::Ordering::Relaxed);
+        let cancel = self.std_playlist.scan_cancel.clone();
+        let added_counter = self.std_playlist.scan_added.clone();
         self.std_playlist.scanning = true;
         self.std_playlist.scan_status = "Scanning osu! library for standard maps…".to_string();
         std::thread::Builder::new()
@@ -962,6 +982,9 @@ impl App {
                 let mut added = 0usize;
                 let mut seen = existing;
                 let mut try_add = |p: PathBuf| -> bool {
+                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                        return true;
+                    }
                     if seen.contains(&p) || ms_std::read_osu_mode(&p) != Some(0) {
                         return false;
                     }
@@ -972,6 +995,7 @@ impl App {
                         StdPlaylistEntry::from_report(p, &rep),
                     )));
                     added += 1;
+                    added_counter.store(added, std::sync::atomic::Ordering::Relaxed);
                     added >= MAX_NEW
                 };
 
