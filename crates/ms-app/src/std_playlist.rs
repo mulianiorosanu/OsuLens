@@ -700,6 +700,15 @@ impl App {
                                 {
                                     to_remove = Some(e.path.clone());
                                 }
+                                if let Some(bid) = e.bid {
+                                    if ui
+                                        .add(egui::Button::new(RichText::new("Web").color(DIM).size(theme::small() * 0.9)).frame(false))
+                                        .on_hover_text(crate::app::BEATMAP_PAGE_TIP)
+                                        .clicked()
+                                    {
+                                        ms_rec::navigation::open_beatmap_page(bid, &self.units.client);
+                                    }
+                                }
                                 if !e.mods.is_empty() {
                                     ui.label(RichText::new(&e.mods).color(ACCENT).size(theme::small()));
                                 }
