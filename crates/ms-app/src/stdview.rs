@@ -424,7 +424,8 @@ impl App {
             }
         });
         if let Some(sk) = clicked_skill {
-            self.std_playlist.skill = sk;
+            self.std_playlist.skills.clear();
+            self.std_playlist.skills.insert(sk);
             self.game_mode_filter = crate::app::GameModeFilter::Standard;
             self.s.recs_open = true;
             self.request_save();

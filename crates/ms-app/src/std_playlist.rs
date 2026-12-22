@@ -262,13 +262,14 @@ impl StdPlaylistEntry {
         format!("{} - {} [{}]", self.artist, self.title, self.version)
     }
 
-    fn matches(&self, query: &str, skill: &str, min_sr: f64, max_sr: f64) -> bool {
+    fn matches(&self, query: &str, selected_skills: &std::collections::BTreeSet<String>, min_sr: f64, max_sr: f64) -> bool {
         if self.stars < min_sr || self.stars > max_sr {
             return false;
         }
-        if skill != "All"
-            && self.primary_skill != skill
-            && !self.skills.iter().any(|s| s == skill)
+        if !selected_skills.is_empty()
+            && !selected_skills
+                .iter()
+                .all(|sk| self.primary_skill == *sk || self.skills.iter().any(|s| s == sk))
         {
             return false;
         }
@@ -488,7 +489,7 @@ pub struct StdPlaylist {
     pub tab: StdTab,
     pub pp_mod: String,
     pub query: String,
-    pub skill: String,
+    pub skills: std::collections::BTreeSet<String>,
     pub min_sr: f64,
     pub max_sr: f64,
     pub sort: StdSort,
@@ -576,7 +577,7 @@ impl StdPlaylist {
             tab: StdTab::Pp,
             pp_mod: "NM".to_string(),
             query: String::new(),
-            skill: "All".to_string(),
+            skills: std::collections::BTreeSet::new(),
             min_sr: 0.0,
             max_sr: 12.0,
             sort: StdSort::Recent,
@@ -608,7 +609,16 @@ impl StdPlaylist {
             "title" => StdSort::Title,
             _ => StdSort::Recommended,
         };
-        self.skill = p.pl_skill.clone();
+        self.skills = if p.pl_skill.is_empty() || p.pl_skill == "All" {
+            std::collections::BTreeSet::new()
+        } else {
+            p.pl_skill
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != "All")
+                .map(str::to_string)
+                .collect()
+        };
         self.min_sr = p.pl_min_sr;
         self.max_sr = p.pl_max_sr;
         self.played_filter = match p.pl_played.as_str() {
@@ -642,10 +652,15 @@ impl StdPlaylist {
             PlayedFilter::Unplayed => "unplayed",
         }
         .to_string();
+        let skill_str = if self.skills.is_empty() {
+            "All".to_string()
+        } else {
+            self.skills.iter().cloned().collect::<Vec<_>>().join(",")
+        };
         let changed = p.pl_tab != tab
             || p.pl_pp_mod != self.pp_mod
             || p.pl_sort != sort
-            || p.pl_skill != self.skill
+            || p.pl_skill != skill_str
             || (p.pl_min_sr - self.min_sr).abs() > 1e-3
             || (p.pl_max_sr - self.max_sr).abs() > 1e-3
             || p.pl_played != played
@@ -654,7 +669,7 @@ impl StdPlaylist {
             p.pl_tab = tab;
             p.pl_pp_mod = self.pp_mod.clone();
             p.pl_sort = sort;
-            p.pl_skill = self.skill.clone();
+            p.pl_skill = skill_str;
             p.pl_min_sr = self.min_sr;
             p.pl_max_sr = self.max_sr;
             p.pl_played = played;
@@ -727,7 +742,7 @@ impl StdPlaylist {
             .enumerate()
             .filter(|(_, e)| {
                 (self.show_snoozed || e.snoozed_until <= now_s)
-                    && e.matches(q, &self.skill, self.min_sr, self.max_sr)
+                    && e.matches(q, &self.skills, self.min_sr, self.max_sr)
             })
             .map(|(i, _)| i)
             .collect();
@@ -1173,9 +1188,22 @@ impl App {
             ui.spacing_mut().item_spacing.x = px(4.);
             ui.spacing_mut().item_spacing.y = px(3.);
             for &sk in SKILL_FILTERS {
-                let active = self.std_playlist.skill == sk;
-                if ui.add(theme::Btn::new(sk).selected(active)).clicked() {
-                    self.std_playlist.skill = sk.to_string();
+                let active = if sk == "All" {
+                    self.std_playlist.skills.is_empty()
+                } else {
+                    self.std_playlist.skills.contains(sk)
+                };
+                let tip = if sk == "All" {
+                    "Clear all selected skillset filters"
+                } else {
+                    "Toggle skillset filter (select multiple to match maps containing all selected skills)"
+                };
+                if ui.add(theme::Btn::new(sk).selected(active)).on_hover_text(tip).clicked() {
+                    if sk == "All" {
+                        self.std_playlist.skills.clear();
+                    } else if !self.std_playlist.skills.remove(sk) {
+                        self.std_playlist.skills.insert(sk.to_string());
+                    }
                 }
             }
         });
