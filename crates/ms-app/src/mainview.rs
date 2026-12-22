@@ -1213,7 +1213,16 @@ impl App {
                     "",
                     cel_tint,
                     format!("{}{}", e.label, if e.beyond { "+" } else { "" }),
-                    format!("{} · DP {:.2} · {}", e.short, e.dp, e.source),
+                    format!(
+                        "{} · DP {:.2} · {}",
+                        e.short,
+                        e.dp,
+                        if e.source == "legacy_sr" {
+                            "legacy SR".to_string()
+                        } else {
+                            e.source.replace('_', " ")
+                        }
+                    ),
                     "Dan Celestial derived from Sunny SR / MSD profiles (celestial_profiles.json).".to_string(),
                 );
             }
