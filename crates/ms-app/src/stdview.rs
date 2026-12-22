@@ -499,6 +499,39 @@ impl App {
                         .size(theme::small()),
                 );
             });
+            if let (Some(ur), Some(mean)) = (res.ur, res.mean_ms) {
+                let sd = ur / 10.0;
+                let range_ms = 60.0f64;
+                let (bar_rect, bar_resp) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), px(10.)), Sense::hover());
+                let p = ui.painter_at(bar_rect);
+                let mid_x = bar_rect.center().x;
+                let x_for = |ms: f64| -> f32 {
+                    let t = ((ms / range_ms).clamp(-1.0, 1.0) + 1.0) * 0.5;
+                    bar_rect.left() + bar_rect.width() * t as f32
+                };
+                p.rect_filled(bar_rect, px(3.), Color32::from_white_alpha(14));
+                let left_half = egui::Rect::from_min_max(bar_rect.min, egui::pos2(mid_x, bar_rect.bottom()));
+                let right_half = egui::Rect::from_min_max(egui::pos2(mid_x, bar_rect.top()), bar_rect.max);
+                p.rect_filled(left_half, px(2.), Color32::from_rgb(0x60, 0xa5, 0xfa).gamma_multiply(0.10));
+                p.rect_filled(right_half, px(2.), Color32::from_rgb(0xfb, 0xbf, 0x24).gamma_multiply(0.10));
+                // ±1 SD spread band centered on mean offset.
+                let band_x0 = x_for(mean - sd);
+                let band_x1 = x_for(mean + sd);
+                let band = egui::Rect::from_min_max(
+                    egui::pos2(band_x0, bar_rect.top() + px(1.)),
+                    egui::pos2(band_x1, bar_rect.bottom() - px(1.)),
+                );
+                p.rect_filled(band, px(2.), ACCENT.gamma_multiply(0.45));
+                // 0 ms center tick and mean offset marker.
+                p.vline(mid_x, bar_rect.y_range(), Stroke::new(1.0, TEXT.gamma_multiply(0.45)));
+                p.vline(x_for(mean), bar_rect.y_range(), Stroke::new(px(2.), TEXT));
+                let tip = self.last_timing.as_ref().map_or_else(
+                    || format!("UR {ur:.1} · mean {mean:+.2} ms (±{sd:.1} ms)"),
+                    |t| t.summary(),
+                );
+                bar_resp.on_hover_text(format!("{tip}\nBlue = early · Amber = late (±60 ms window)"));
+            }
         });
     }
 }
