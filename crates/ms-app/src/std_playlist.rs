@@ -89,6 +89,8 @@ pub struct StdPlaylistEntry {
     pub added_at: i64,
     #[serde(default)]
     pub snoozed_until: i64,
+    #[serde(default)]
+    pub mod_ss_pp: Vec<ms_std::ModPp>,
 }
 
 impl StdPlaylistEntry {
@@ -115,6 +117,16 @@ impl StdPlaylistEntry {
             skills: rep.skills.iter().map(|s| s.label.clone()).collect(),
             added_at: ms_data::store::now() as i64,
             snoozed_until: 0,
+            mod_ss_pp: rep.mod_ss_pp.clone(),
+        }
+    }
+
+    /// Return `(stars, ss_pp)` for the selected scout mod (`"NM"`, `"HD"`, `"HR"`, `"DT"`).
+    pub fn for_mod(&self, scout_mod: &str) -> (f64, f64) {
+        if let Some(m) = self.mod_ss_pp.iter().find(|m| m.mods.eq_ignore_ascii_case(scout_mod)) {
+            (m.stars, m.ss_pp)
+        } else {
+            (self.stars, self.ss_pp)
         }
     }
 
@@ -254,6 +266,7 @@ impl PlayedFilter {
 pub struct StdPlaylist {
     pub entries: Vec<StdPlaylistEntry>,
     pub tab: StdTab,
+    pub pp_mod: String,
     pub query: String,
     pub skill: String,
     pub min_sr: f64,
@@ -288,6 +301,7 @@ impl StdPlaylist {
         Self {
             entries,
             tab: StdTab::Pp,
+            pp_mod: "NM".to_string(),
             query: String::new(),
             skill: "All".to_string(),
             min_sr: 0.0,
@@ -518,6 +532,19 @@ impl App {
                     }
                 }
             });
+            if self.std_playlist.tab == StdTab::Pp {
+                ui.separator();
+                for &m in &["NM", "HD", "HR", "DT"] {
+                    let active = self.std_playlist.pp_mod == m;
+                    if ui
+                        .add(theme::Btn::new(m).selected(active))
+                        .on_hover_text(format!("Scout PP tab recommendations using {m} SS PP"))
+                        .clicked()
+                    {
+                        self.std_playlist.pp_mod = m.to_string();
+                    }
+                }
+            }
         });
         ui.add_space(px(4.));
 
@@ -543,6 +570,11 @@ impl App {
         let ref_pp = hist_best_pp
             .or_else(|| current_std.as_ref().and_then(|(_, r)| r.pp_milestones.last().map(|m| m.total * 0.85)));
         let ref_sr = current_std.as_ref().map(|(_, r)| r.stars);
+        let active_mod = if self.std_playlist.tab == StdTab::Pp {
+            self.std_playlist.pp_mod.clone()
+        } else {
+            "NM".to_string()
+        };
         let compute_indices = |pl: &StdPlaylist| -> Vec<usize> {
             let mut list: Vec<usize> = pl
                 .filtered_indices()
@@ -560,8 +592,9 @@ impl App {
                         return true;
                     }
                     let e = &pl.entries[i];
+                    let (_, eff_ss) = e.for_mod(&active_mod);
                     if let Some(pb_pp) = pb_map.get(e.path.as_path()).and_then(|pb| pb.pp) {
-                        if e.ss_pp > 0.0 && pb_pp >= e.ss_pp * 0.99 {
+                        if eff_ss > 0.0 && pb_pp >= eff_ss * 0.99 {
                             return false;
                         }
                     }
@@ -573,7 +606,8 @@ impl App {
                 list.sort_by(|&a, &b| {
                     let score = |i: usize| -> f64 {
                         let e = &pl.entries[i];
-                        let est_98 = e.ss_pp * 0.85;
+                        let (eff_sr, eff_ss) = e.for_mod(&active_mod);
+                        let est_98 = eff_ss * 0.85;
                         if target_pp > 10.0 {
                             let gain = est_98 - target_pp;
                             if gain >= -target_pp * 0.15 {
@@ -582,9 +616,9 @@ impl App {
                                 -1000.0 + est_98
                             }
                         } else if let Some(sr) = ref_sr {
-                            -(e.stars - sr).abs()
+                            -(eff_sr - sr).abs()
                         } else {
-                            e.ss_pp
+                            eff_ss
                         }
                     };
                     score(b).total_cmp(&score(a))
@@ -825,6 +859,7 @@ impl App {
                 ui.spacing_mut().item_spacing.y = px(4.);
                 for &idx in indices.iter().take(cap) {
                     let e = &self.std_playlist.entries[idx];
+                    let (eff_sr, eff_ss) = e.for_mod(&active_mod);
                     let pb_opt = pb_map.get(e.path.as_path()).copied();
                     let is_picked = self.std_playlist.last_picked.as_ref() == Some(&e.path);
                     let stroke = if is_picked {
@@ -846,9 +881,9 @@ impl App {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = px(5.);
                                     ui.label(
-                                        RichText::new(format!("{:.2}★", e.stars))
+                                        RichText::new(format!("{eff_sr:.2}★"))
                                             .strong()
-                                            .color(std_star_color(e.stars))
+                                            .color(std_star_color(eff_sr))
                                             .size(theme::body()),
                                     );
                                     let title = format!("{} - {} [{}]", e.artist, e.title, e.version);
@@ -879,18 +914,18 @@ impl App {
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 let pp_txt = if self.std_playlist.tab == StdTab::Pp {
-                                    format!("~{:.0}pp", e.ss_pp * 0.85)
+                                    format!("~{:.0}pp", eff_ss * 0.85)
                                 } else {
-                                    format!("{:.0}pp SS", e.ss_pp)
+                                    format!("{eff_ss:.0}pp SS")
                                 };
                                 let pp_tip = if self.std_playlist.tab == StdTab::Pp {
-                                    let est_98 = e.ss_pp * 0.85;
+                                    let est_98 = eff_ss * 0.85;
                                     match ref_pp {
-                                        Some(bp) => format!("Est. 98% FC: {est_98:.0}pp ({:+.0}pp vs best)\nSS: {:.0}pp", est_98 - bp, e.ss_pp),
-                                        None => format!("Est. 98% FC: {est_98:.0}pp\nSS: {:.0}pp", e.ss_pp),
+                                        Some(bp) => format!("{active_mod} Est. 98% FC: {est_98:.0}pp ({:+.0}pp vs best)\n{active_mod} SS: {eff_ss:.0}pp", est_98 - bp),
+                                        None => format!("{active_mod} Est. 98% FC: {est_98:.0}pp\n{active_mod} SS: {eff_ss:.0}pp"),
                                     }
                                 } else {
-                                    format!("100% FC (SS): {:.0}pp", e.ss_pp)
+                                    format!("100% FC (SS): {eff_ss:.0}pp")
                                 };
                                 ui.label(RichText::new(pp_txt).strong().color(TEXT))
                                     .on_hover_text(pp_tip);
