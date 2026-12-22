@@ -1359,7 +1359,11 @@ impl App {
         });
         ui.add_space(theme::px(6.));
         if show_std {
-            self.std_playlist_ui(ui);
+            if self.stats_open {
+                self.std_stats_ui(ui);
+            } else {
+                self.std_playlist_ui(ui);
+            }
             return;
         }
         // The selected map lives in the main window only (user 2026-11-02: "too much repeating information").

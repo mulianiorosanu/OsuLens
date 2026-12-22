@@ -1594,6 +1594,150 @@ impl App {
             .ok();
     }
 
+    /// Render the isolated osu!standard Stats page when `Stats` is open in standard mode.
+    pub fn std_stats_ui(&mut self, ui: &mut egui::Ui) {
+        let mut sync_top = false;
+        let top_stats = self.std_history.top_stats();
+        let (total_plays, best_pp, avg_acc, avg_ur) = self.std_history.summary();
+
+        ScrollArea::vertical()
+            .id_salt("std-stats-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = px(6.);
+
+                // Summary card
+                theme::card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = px(4.);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("osu!standard Stats").strong().color(TEXT));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let sync_lbl = if self.std_playlist.syncing_top { "Syncing…" } else { "Sync Top" };
+                            if ui.add_enabled(!self.std_playlist.syncing_top, theme::Btn::new(sync_lbl)).clicked() {
+                                sync_top = true;
+                            }
+                        });
+                    });
+                    if let Some((top1, sweet, floor, avg_sr)) = top_stats {
+                        theme::dim_small(
+                            ui,
+                            format!("Online Top Plays:  #1 {top1:.0}pp · #20 {sweet:.0}pp · #100 {floor:.0}pp · Avg {avg_sr:.2}★"),
+                        );
+                    } else {
+                        theme::dim_small(ui, "No online osu!standard top plays synced yet.");
+                    }
+                    if total_plays > 0 {
+                        let mut parts = vec![format!("Local: {total_plays} play{}", if total_plays == 1 { "" } else { "s" })];
+                        if let Some(bp) = self.std_history.session_best_pp {
+                            parts.push(format!("Session best {bp:.0}pp"));
+                        }
+                        if let Some(p) = best_pp {
+                            parts.push(format!("All-time {p:.0}pp"));
+                        }
+                        if let Some(a) = avg_acc {
+                            parts.push(format!("Avg {a:.2}%"));
+                        }
+                        if let Some(u) = avg_ur {
+                            parts.push(format!("UR {u:.1}"));
+                        }
+                        theme::dim_small(ui, parts.join(" · "));
+                    }
+                });
+
+                // Library skillset distribution card
+                if !self.std_playlist.entries.is_empty() {
+                    let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+                    for e in &self.std_playlist.entries {
+                        *counts.entry(e.primary_skill.as_str()).or_default() += 1;
+                    }
+                    let mut sorted: Vec<(&str, usize)> = counts.into_iter().collect();
+                    sorted.sort_by(|a, b| b.1.cmp(&a.1));
+                    let max_c = sorted.first().map_or(1, |x| x.1).max(1) as f32;
+                    theme::card(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = px(3.);
+                        ui.label(
+                            RichText::new(format!("Indexed Library Skills ({} maps)", self.std_playlist.entries.len()))
+                                .strong()
+                                .color(TEXT)
+                                .size(theme::small()),
+                        );
+                        for (skill, c) in sorted {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = px(6.);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(px(88.), px(14.)),
+                                    Layout::left_to_right(Align::Center),
+                                    |ui| { ui.label(RichText::new(skill).color(DIM).size(theme::small())); },
+                                );
+                                let bar_w = (ui.available_width() - px(44.)).max(px(24.));
+                                let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, px(8.)), Sense::hover());
+                                ui.painter().rect_filled(rect, px(3.), Color32::from_white_alpha(20));
+                                let frac = (c as f32 / max_c).clamp(0.0, 1.0);
+                                let fill = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * frac, rect.height()));
+                                ui.painter().rect_filled(fill, px(3.), ACCENT);
+                                ui.label(RichText::new(format!("{c}")).color(TEXT).size(theme::small()));
+                            });
+                        }
+                    });
+                }
+
+                // Online Top Plays list
+                if !self.std_history.top_plays.is_empty() {
+                    theme::card(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = px(3.);
+                        ui.label(
+                            RichText::new(format!("Top Plays ({})", self.std_history.top_plays.len()))
+                                .strong()
+                                .color(TEXT)
+                                .size(theme::small()),
+                        );
+                        for (i, p) in self.std_history.top_plays.iter().take(50).enumerate() {
+                            let rc = match p.rank.as_str() {
+                                "SS" | "X" | "SSH" | "XH" => Color32::from_rgb(0xfb, 0xbf, 0x24),
+                                "S" | "SH" => Color32::from_rgb(0x60, 0xa5, 0xfa),
+                                "A" => Color32::from_rgb(0x4a, 0xde, 0x80),
+                                "B" => Color32::from_rgb(0x38, 0xbd, 0xf8),
+                                _ => TEXT,
+                            };
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = px(5.);
+                                ui.label(RichText::new(format!("#{}", i + 1)).color(DIM).size(theme::small()));
+                                ui.label(RichText::new(&p.rank).strong().color(rc).size(theme::small()));
+                                let left_w = (ui.available_width() - px(150.)).max(px(60.));
+                                ui.scope(|ui| {
+                                    ui.set_max_width(left_w);
+                                    ui.add(egui::Label::new(RichText::new(&p.title).color(TEXT).size(theme::small())).truncate());
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.spacing_mut().item_spacing.x = px(5.);
+                                    if ui
+                                        .add(egui::Button::new(RichText::new("Web").color(DIM).size(theme::small() * 0.9)).frame(false))
+                                        .on_hover_text(crate::app::BEATMAP_PAGE_TIP)
+                                        .clicked()
+                                    {
+                                        ms_rec::navigation::open_beatmap_page(p.bid, &self.units.client);
+                                    }
+                                    ui.label(RichText::new(format!("{:.0}pp", p.pp)).strong().color(ACCENT).size(theme::small()));
+                                    let mut meta = format!("{:.1}%", p.acc);
+                                    if !p.mods.is_empty() {
+                                        meta = format!("{} {meta}", p.mods);
+                                    }
+                                    theme::dim_small(ui, meta);
+                                });
+                            });
+                        }
+                    });
+                }
+            });
+
+        if sync_top {
+            self.sync_std_top_plays();
+        }
+    }
+
     /// Fetch the player's online osu!standard top 100 plays from osu.ppy.sh (no API key needed).
     fn sync_std_top_plays(&mut self) {
         if self.std_playlist.syncing_top {
