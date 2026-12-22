@@ -497,6 +497,7 @@ pub struct StdPlaylist {
     pub show_snoozed: bool,
     pub scanning: bool,
     pub syncing_top: bool,
+    pub auto_synced_top: bool,
     pub scan_status: String,
     pub scan_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub scan_added: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -580,6 +581,7 @@ impl StdPlaylist {
             show_snoozed: false,
             scanning: false,
             syncing_top: false,
+            auto_synced_top: false,
             scan_status: String::new(),
             scan_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             scan_added: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -915,15 +917,21 @@ impl App {
                 })
                 .or_insert(r);
         }
-        // Prefer real online osu!standard top plays (#20 sweet spot & #100 floor) when synced.
+        // Auto-sync online osu!standard top 100 plays once when opening the playlist if none are cached yet.
+        if self.std_history.top_plays.is_empty()
+            && !self.std_playlist.syncing_top
+            && !self.std_playlist.auto_synced_top
+        {
+            self.std_playlist.auto_synced_top = true;
+            sync_top = true;
+        }
+        // Prefer real online osu!standard top plays (#20 sweet spot & #100 floor) when synced;
+        // never anchor recommendations to the currently selected map's difficulty.
         let ref_pp = top_stats
             .map(|(_, sweet, _, _)| sweet)
-            .or(hist_best_pp)
-            .or_else(|| current_std.as_ref().and_then(|(_, r)| r.pp_milestones.last().map(|m| m.total * 0.85)));
+            .or(hist_best_pp);
         let floor_pp = top_stats.map(|(_, _, floor, _)| floor);
-        let ref_sr = top_stats
-            .map(|(_, _, _, avg_sr)| avg_sr)
-            .or_else(|| current_std.as_ref().map(|(_, r)| r.stars));
+        let ref_sr = top_stats.map(|(_, _, _, avg_sr)| avg_sr);
         let active_mod = if self.std_playlist.tab == StdTab::Pp {
             self.std_playlist.pp_mod.clone()
         } else {
@@ -1081,23 +1089,21 @@ impl App {
                 self.std_playlist.played_filter = pf.next();
             }
             ui.checkbox(&mut self.std_playlist.show_snoozed, "Snoozed");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let count = visible_for_pick.len();
-                let total = self.std_playlist.entries.len();
-                let now_s = ms_data::store::now() as i64;
-                let snoozed = self.std_playlist.entries.iter().filter(|e| e.snoozed_until > now_s).count();
-                let label = if count > MAX_SHOWN {
-                    format!("{count} matching · top {MAX_SHOWN}")
-                } else {
-                    format!("{count}/{total} maps")
-                };
-                let tip = if snoozed > 0 {
-                    format!("{count} matching of {total} indexed · {snoozed} snoozed")
-                } else {
-                    format!("{count} matching of {total} indexed")
-                };
-                theme::dim_small(ui, label).on_hover_text(tip);
-            });
+            let count = visible_for_pick.len();
+            let total = self.std_playlist.entries.len();
+            let now_s = ms_data::store::now() as i64;
+            let snoozed = self.std_playlist.entries.iter().filter(|e| e.snoozed_until > now_s).count();
+            let label = if count > MAX_SHOWN {
+                format!("· {count} matching · top {MAX_SHOWN}")
+            } else {
+                format!("· {count}/{total} maps")
+            };
+            let tip = if snoozed > 0 {
+                format!("{count} matching of {total} indexed · {snoozed} snoozed")
+            } else {
+                format!("{count} matching of {total} indexed")
+            };
+            theme::dim_small(ui, label).on_hover_text(tip);
         });
         if self.std_playlist.scanning {
             let added = self.std_playlist.scan_added.load(std::sync::atomic::Ordering::Relaxed);
@@ -1198,7 +1204,7 @@ impl App {
             ui.add_space(px(3.));
         }
         let indices = visible_for_pick;
-        // Pin the currently picked map at the top (matching mania's Playlist window).
+        // Pin the currently picked map at the top using the same two-row card layout as the list.
         if let Some(picked_idx) = self
             .std_playlist
             .last_picked
@@ -1206,26 +1212,71 @@ impl App {
             .and_then(|p| self.std_playlist.entries.iter().position(|e| &e.path == p))
         {
             let e = &self.std_playlist.entries[picked_idx];
+            let (eff_sr, eff_ss) = e.for_mod(&active_mod);
             let pick_bg = self.card_bgs.get_by_path(&e.path).cloned();
             let frame = theme::card_frame(theme::ROW_CURRENT)
                 .stroke(Stroke::new(1.0, theme::CHIP_ON.gamma_multiply(0.7)));
             theme::card_with_bg(ui, frame, pick_bg.as_ref(), |ui| {
-                ui.set_width((ui.available_width()).max(px(120.)));
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = px(2.);
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("→ {:.2}★", e.stars))
-                            .strong()
-                            .color(std_star_color(e.stars))
-                            .size(theme::small()),
-                    );
-                    let title = format!("{} - {} [{}]", e.artist, e.title, e.version);
-                    if ui
-                        .add(egui::Label::new(RichText::new(&title).strong().color(TEXT).size(theme::small())).truncate().sense(Sense::click()))
-                        .on_hover_text("Click to copy current pick to clipboard")
-                        .clicked()
-                    {
-                        to_copy = Some(e.search_text());
-                    }
+                    let right_w = px(82.);
+                    let left_w = (ui.available_width() - right_w).max(px(60.));
+                    ui.scope(|ui| {
+                        ui.set_max_width(left_w);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = px(5.);
+                            ui.label(
+                                RichText::new(format!("→ {eff_sr:.2}★"))
+                                    .strong()
+                                    .color(std_star_color(eff_sr))
+                                    .size(theme::body()),
+                            );
+                            let title = format!("{} - {} [{}]", e.artist, e.title, e.version);
+                            if ui
+                                .add(egui::Label::new(RichText::new(&title).strong().color(TEXT)).truncate().sense(Sense::click()))
+                                .on_hover_text("Click to copy current pick to clipboard")
+                                .clicked()
+                            {
+                                to_copy = Some(e.search_text());
+                            }
+                        });
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let pp_txt = if self.std_playlist.tab == StdTab::Pp {
+                            format!("~{:.0}pp", eff_ss * 0.85)
+                        } else {
+                            format!("{eff_ss:.0}pp SS")
+                        };
+                        ui.label(RichText::new(pp_txt).strong().color(theme::CHIP_ON));
+                    });
+                });
+                ui.horizontal(|ui| {
+                    let meta = if self.std_playlist.tab == StdTab::Pp {
+                        format!("{} · AR {:.1} · {:.0} BPM", e.primary_skill, e.ar, e.bpm_main)
+                    } else {
+                        format!("{} · AR {:.1} · CS {:.1} · {:.0} BPM · {}", e.primary_skill, e.ar, e.cs, e.bpm_main, fmt::clock(e.drain_secs))
+                    };
+                    theme::dim_small(ui, meta);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = px(5.);
+                        if let Some(bid) = e.bid {
+                            if ui
+                                .add(egui::Button::new(RichText::new("Web").color(DIM).size(theme::small() * 0.9)).frame(false))
+                                .on_hover_text(crate::app::BEATMAP_PAGE_TIP)
+                                .clicked()
+                            {
+                                ms_rec::navigation::open_beatmap_page(bid, &self.units.client);
+                            }
+                        }
+                        if ui
+                            .add(egui::Button::new(RichText::new("Skip").color(DIM).size(theme::small() * 0.9)).frame(false))
+                            .on_hover_text("Snooze this pick for 12 h")
+                            .clicked()
+                        {
+                            to_snooze = Some(e.path.clone());
+                        }
+                    });
                 });
             });
             ui.add_space(px(3.));
