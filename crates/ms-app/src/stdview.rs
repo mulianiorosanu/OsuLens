@@ -1,4 +1,4 @@
-//! osu!standard main view: clean, dark-glass cards matching DanLens's visual style.
+//! osu!standard main view: clean, dark-glass cards matching OsuLens's visual style.
 use crate::app::App;
 use crate::fmt;
 use crate::theme::{self, px, ACCENT, DIM, TEXT};
