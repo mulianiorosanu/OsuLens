@@ -1,4 +1,4 @@
-//! DanLens: glanceable osu!mania difficulty for the selected map, and what to play next.
+//! OsuLens: glanceable osu!standard & osu!mania difficulty viewer and practice playlists.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod app;
 mod backdrop;
@@ -13,6 +13,7 @@ mod public;
 mod resize;
 mod settings;
 mod statsview;
+mod stdview;
 mod theme;
 mod timing_stats;
 mod viewer;
@@ -87,7 +88,7 @@ fn log_to_file() {
         }
     }
     std::mem::forget(file);
-    println!("[{}] DanLens {} calc {}, {} {}, {}", ms_data::store::local_stamp(), env!("CARGO_PKG_VERSION"), ms_rec::engine::CALC_ID, std::env::consts::OS, std::env::consts::ARCH, std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default());
+    println!("[{}] OsuLens {} calc {}, {} {}, {}", ms_data::store::local_stamp(), env!("CARGO_PKG_VERSION"), ms_rec::engine::CALC_ID, std::env::consts::OS, std::env::consts::ARCH, std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default());
 }
 
 fn crash_log() {
@@ -182,7 +183,7 @@ impl eframe::App for Shell {
             theme::scaled(ui, 1.);
             theme::backdrop(ui, &[], false);
             egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(12)).show(ui, |ui| {
-                ui.label("DanLens could not start");
+                ui.label("OsuLens could not start");
                 ui.label(format!("{}\nPlease send the log files in\n{}", self.error.as_deref().unwrap_or(""), cache().display()));
             });
             return;
@@ -206,7 +207,7 @@ impl eframe::App for Shell {
                 // Kept from opening: fed the tracked values, egui re-sends every change as a resize or move on each repaint, and
                 // repaints run constantly in game (a player: only this window, only in game, only once moved and resized).
                 let ((w, h), at) = *app.recs_opened.get_or_insert((app.s.recs_win, app.s.recs_pos));
-                let mut b = ViewportBuilder::default().with_title("DanLens · Playlist").with_inner_size(theme::window_in(&ctx, [w, h])).with_app_id("danlens");
+                let mut b = ViewportBuilder::default().with_title("OsuLens · Playlist").with_inner_size(theme::window_in(&ctx, [w, h])).with_app_id("osulens");
                 if let Some(p) = at {
                     b = b.with_position(p); // Windows/X11 only: Wayland ignores it (a compositor window rule places them there)
                 }
@@ -309,7 +310,7 @@ fn main() {
     crash_log();
     let s = settings::Ui::load();
     let (w, h) = s.win; // details add their rows once an analysis shows
-    let mut view = ViewportBuilder::default().with_title("DanLens").with_app_id("danlens").with_inner_size(theme::window([w, h])).with_min_inner_size(theme::window([200., 120.]));
+    let mut view = ViewportBuilder::default().with_title("OsuLens").with_app_id("osulens").with_inner_size(theme::window([w, h])).with_min_inner_size(theme::window([200., 120.]));
     if let Some(p) = s.win_pos {
         view = view.with_position(p);
     }
@@ -326,9 +327,9 @@ fn main() {
     let renderers = [eframe::Renderer::Glow];
     for renderer in renderers {
         let options = eframe::NativeOptions { viewport: view.clone(), renderer, ..Default::default() };
-        match eframe::run_native("DanLens", options, Box::new(|_| Ok(Box::new(Shell { app: None, error: None })))) {
+        match eframe::run_native("OsuLens", options, Box::new(|_| Ok(Box::new(Shell { app: None, error: None })))) {
             Ok(()) => break,
-            Err(e) => eprintln!("DanLens could not start with {renderer}: {e}"),
+            Err(e) => eprintln!("OsuLens could not start with {renderer}: {e}"),
         }
     }
     lifecycle("application loop exited");

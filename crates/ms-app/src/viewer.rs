@@ -68,7 +68,8 @@ pub struct Analysis {
     pub o2jam: Option<f64>, // O2Jam level (7K), from the scores above
     pub dan_course: bool, // the file is a dan course, any set (`dans::is_course`): its dan reads with the length discount
     pub course: Option<(&'static str, &'static str)>, // a tier's newest dan course at 1.0× without mods: (series, tier) (`dans::course`)
-    pub osu_stars: Option<f64>, // official osu!mania star rating (via rosu-pp)
+    pub osu_stars: Option<f64>, // official osu! star rating (via rosu-pp)
+    pub std_report: Option<Arc<ms_std::StdReport>>, // populated when the selected map is osu!standard (Mode: 0)
     pub dan_report: Option<ms_dan::DanReport>, // Dan-Overlay 4K estimates (Reform ISOR/Legacy/MinaCalc, Celestial, Signicial, Shoegazer, LN Course)
     pub dan_7k: Option<ms_dan::Dan7kEstimate>, // 7K Sunny SR estimate (sr_means_7k.json)
     pub ln_curve: Vec<f32>, // normalized 0..=1 LN density across 120 time buckets
@@ -162,6 +163,54 @@ pub const RANDOM_ESTIMATE: &str = "RD?";
 
 pub fn analyse(path: &Path, rate: f64, mods: &str, prm: &Params) -> Result<Analysis, String> {
     let plain = std::fs::read(path).map_err(|e| e.to_string())?;
+    if ms_std::is_osu_standard(&plain) {
+        let rep = ms_std::analyze_bytes(&plain, rate, mods)?;
+        let span = rep.span;
+        let timeline = rep.timeline.clone();
+        let title = rep.title.clone();
+        let artist = rep.artist.clone();
+        let version = rep.version.clone();
+        let creator = rep.creator.clone();
+        let bid = rep.bid;
+        let stars = rep.stars;
+        let notes = rep.n_objects as usize;
+        return Ok(Analysis {
+            path: path.to_path_buf(),
+            rate,
+            mods: mods.to_string(),
+            keys: 0, // 0 denotes osu!standard
+            title,
+            artist,
+            version,
+            creator,
+            overall: stars,
+            press: stars,
+            notes,
+            ln_notes: 0.0,
+            nps: None,
+            span,
+            timeline,
+            entries: Vec::new(),
+            tags: rep.summary_tags.clone(),
+            also: Vec::new(),
+            bars: Vec::new(),
+            peak_nps: None,
+            bid,
+            names: Vec::new(),
+            tech: Vec::new(),
+            dan_vibro: ms_rec::dans::Vibro::default(),
+            dan_mix: Vec::new(),
+            o2jam: None,
+            dan_course: false,
+            course: None,
+            osu_stars: Some(stars),
+            std_report: Some(Arc::new(rep)),
+            dan_report: None,
+            dan_7k: None,
+            ln_curve: Vec::new(),
+            jack_curve: Vec::new(),
+        });
+    }
     let sha: String = sha2::Digest::finalize(<sha2::Sha256 as sha2::Digest>::new_with_prefix(&plain)).iter().map(|b| format!("{b:02x}")).collect();
     // `RANDOM_ESTIMATE` (Random before its seed): the mean over the three fixed shuffles (plan 2026-11-20 D)
     let tags: Vec<String> = match mods.strip_suffix(RANDOM_ESTIMATE) {
@@ -214,6 +263,7 @@ pub fn analyse(path: &Path, rate: f64, mods: &str, prm: &Params) -> Result<Analy
         dan_course: mods.is_empty() && ms_rec::dans::is_course(&sha),
         course: (rate == 1. && mods.is_empty()).then(|| ms_rec::dans::course(&sha)).flatten(),
         osu_stars: ms_calc::features::osu_stars(&data, rate),
+        std_report: None,
         dan_report: if keys == 4 {
             let cache_key = crate::dan_cache::make_key(&sha, rate, mods);
             if let Some(hit) = crate::dan_cache::get(&cache_key) {

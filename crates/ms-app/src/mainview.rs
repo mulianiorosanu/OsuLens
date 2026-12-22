@@ -482,7 +482,7 @@ impl App {
     /// The rate and the mods that are on, as lazer's song select lists them: right-aligned pills, in lazer's order
     /// (the rate first from the left).
     /// Every mod that is on in osu!, as lazer lists them (user 2026-11-22: "show all mods just like lazer").
-    fn mod_pills(&self, ui: &mut Ui) {
+    pub(crate) fn mod_pills(&self, ui: &mut Ui) {
         let Some(list) = &self.obs.mods else { return };
         let changes = "The difficulty, the skills and the dan are those of the chart as it is played with it.";
         let mods: Vec<theme::ModShown> = list.iter().filter_map(|m| {
@@ -734,11 +734,14 @@ impl App {
             (self.extra, self.extra_scale) = (extra, theme::scale());
             let (w, h) = self.s.win;
             self.resized = Some((w, h + extra));
-            crate::resize::inner(ui.ctx(), "DanLens", Vec2::new(w, h + extra));
+            crate::resize::inner(ui.ctx(), "OsuLens", Vec2::new(w, h + extra));
         } else {
             (self.extra, self.extra_scale) = (extra, theme::scale());
         }
         if let Some(a) = &analysis {
+            if let Some(std_rep) = a.std_report.clone() {
+                self.std_main_ui(ui, a, &std_rep, foot);
+            } else {
             ui.spacing_mut().item_spacing.y = px(CARD_GAP);
             self.title_card(ui, a);
             theme::card(ui, |ui| {
@@ -790,6 +793,7 @@ impl App {
             if self.s.details {
                 theme::card(ui, |ui| self.details(ui, a));
             }
+            }
         } else if let Some(p) = &self.pending {
             theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -811,7 +815,7 @@ impl App {
         } else {
             theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
-            let text = self.shown.as_ref().and_then(|s| s.result.as_ref().err().cloned()).unwrap_or_else(|| "Select a mania map in osu!".to_string());
+            let text = self.shown.as_ref().and_then(|s| s.result.as_ref().err().cloned()).unwrap_or_else(|| "Select a standard or mania map in osu!".to_string());
             if let Some(s) = &self.shown {
                 ui.label(s.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
             }

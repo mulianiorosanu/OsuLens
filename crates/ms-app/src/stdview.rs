@@ -1,0 +1,279 @@
+//! osu!standard main view: clean, dark-glass cards matching DanLens's visual style.
+use crate::app::App;
+use crate::fmt;
+use crate::theme::{self, px, ACCENT, DIM, TEXT};
+use crate::viewer::Analysis;
+use eframe::egui::{
+    self, Align, Color32, FontId, Layout, RichText, Sense, Shape, Stroke, Ui, Vec2,
+};
+use ms_std::StdReport;
+use std::sync::Arc;
+
+const AIM_COLOR: Color32 = Color32::from_rgb(0xf4, 0x72, 0xb6); // pink
+const SPEED_COLOR: Color32 = Color32::from_rgb(0x38, 0xbd, 0xf8); // cyan
+const FL_COLOR: Color32 = Color32::from_rgb(0xfb, 0xbf, 0x24); // amber
+const CARD_GAP: f32 = 5.;
+
+impl App {
+    pub fn std_main_ui(&mut self, ui: &mut Ui, a: &Arc<Analysis>, rep: &Arc<StdReport>, foot: f32) {
+        ui.spacing_mut().item_spacing.y = px(CARD_GAP);
+
+        // Title card with background art scrim (reuses the mania title card).
+        self.std_title_card(ui, a, rep);
+
+        // Hero rating + effective stats + strain timeline card.
+        theme::card(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = px(4.);
+            self.std_head(ui, rep);
+            self.std_stats_row(ui, rep);
+
+            if self.s.display.timeline && !rep.timeline.is_empty() {
+                let reserved = foot + px(165.);
+                let height = (ui.available_height() - reserved).clamp(px(48.), px(120.));
+                self.std_timeline(ui, rep, height);
+            }
+        });
+
+        // Difficulty breakdown & skillset chips card.
+        self.std_breakdown_card(ui, rep);
+
+        // PP milestones card.
+        self.std_pp_card(ui, rep);
+    }
+
+    fn std_title_card(&mut self, ui: &mut Ui, a: &Arc<Analysis>, rep: &StdReport) {
+        let d = self.s.display.clone();
+        if !(d.title || d.version || d.info) {
+            return;
+        }
+        let bg = self.backdrop.current_texture().cloned();
+        theme::card_with_bg(ui, theme::card_frame(theme::CARD), bg.as_ref(), |ui| {
+            ui.spacing_mut().item_spacing.y = px(3.);
+            ui.set_width(ui.available_width());
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                // Mode badge + mod pills.
+                let badge = RichText::new("osu!").color(Color32::from_rgb(0x11, 0x13, 0x18)).strong().size(theme::small());
+                egui::Frame::new()
+                    .fill(AIM_COLOR)
+                    .corner_radius(px(4.))
+                    .inner_margin(egui::Margin::symmetric(px(5.) as i8, px(1.) as i8))
+                    .show(ui, |ui| ui.label(badge));
+                self.mod_pills(ui);
+                let pills = ui.min_rect().bottom();
+                let full = ui.available_width();
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    if d.title {
+                        let job = theme::title_job(if a.title.is_empty() { "?" } else { &a.title }, &a.artist, ui.available_width());
+                        let r = ui.add(egui::Label::new(job).sense(Sense::click()));
+                        if r.on_hover_text("Click: copy “Artist - Title [Version]”").clicked() {
+                            self.copy(crate::mainview::search_text(a));
+                        }
+                    }
+                    if d.version {
+                        let width = if ui.cursor().top() + theme::body() * 0.25 >= pills { full } else { ui.available_width() };
+                        let label = egui::Label::new(RichText::new(format!("[{}]  {}", a.version, a.creator)).color(DIM)).truncate().sense(Sense::click());
+                        let r = ui.allocate_ui(Vec2::new(width, 0.), |ui| ui.add(label)).inner;
+                        if r.on_hover_text("Click: copy “Artist - Title [Version]”").clicked() {
+                            self.copy(crate::mainview::search_text(a));
+                        }
+                    }
+                });
+            });
+            if d.info {
+                let len = fmt::clock(rep.drain_secs);
+                let bpm = if (rep.bpm.max - rep.bpm.min).abs() > 2.0 {
+                    format!("{:.0} BPM ({:.0}–{:.0})", rep.bpm.main, rep.bpm.min, rep.bpm.max)
+                } else {
+                    format!("{:.0} BPM", rep.bpm.main)
+                };
+                let rate_txt = if (rep.rate - 1.0).abs() > 1e-3 {
+                    format!(" · {:.2}x", rep.rate)
+                } else {
+                    String::new()
+                };
+                let text = format!("{bpm} · {len} · {} obj ({}C / {}S / {}Sp) · {}x max combo{rate_txt}", rep.n_objects, rep.n_circles, rep.n_sliders, rep.n_spinners, rep.max_combo);
+                theme::dim_small(ui, &text);
+            }
+        });
+    }
+
+    fn std_head(&self, ui: &mut Ui, rep: &StdReport) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = px(8.);
+            // Big star rating.
+            let sr = format!("{:.2}★", rep.stars);
+            let sr_color = star_color(rep.stars);
+            ui.label(RichText::new(sr).font(FontId::proportional(theme::px(24.))).strong().color(sr_color));
+
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = px(1.);
+                ui.label(RichText::new(&rep.primary_skill).strong().color(TEXT).size(theme::body()));
+                if !rep.summary_tags.is_empty() {
+                    ui.label(RichText::new(rep.summary_tags.join(" · ")).color(DIM).size(theme::small()));
+                }
+            });
+
+            if let Some(pp100) = rep.pp_milestones.last() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new(format!("{:.0} pp", pp100.total)).font(FontId::proportional(theme::px(18.))).strong().color(ACCENT))
+                        .on_hover_text("100% FC PP (rosu-pp, lazer rules)");
+                    ui.label(RichText::new("SS").color(DIM).size(theme::small()));
+                });
+            }
+        });
+    }
+
+    fn std_stats_row(&self, ui: &mut Ui, rep: &StdReport) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = px(10.);
+            for (k, v) in [
+                ("AR", format!("{:.1}", rep.ar)),
+                ("CS", format!("{:.1}", rep.cs)),
+                ("OD", format!("{:.1}", rep.od)),
+                ("HP", format!("{:.1}", rep.hp)),
+                ("BPM", format!("{:.0}", rep.bpm.main)),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = px(2.);
+                    ui.label(RichText::new(k).color(DIM).size(theme::small()));
+                    ui.label(RichText::new(v).color(TEXT).strong().size(theme::small()));
+                });
+            }
+        });
+    }
+
+    fn std_timeline(&self, ui: &mut Ui, rep: &StdReport, height: f32) {
+        let (rect, _resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+        let p = ui.painter_at(rect.expand(px(2.)));
+        p.rect_filled(rect, px(4.), Color32::from_black_alpha(60));
+
+        let draw_curve = |curve: &[f32], color: Color32, width: f32| {
+            if curve.len() < 2 {
+                return;
+            }
+            let n = (curve.len() - 1) as f32;
+            let pts: Vec<egui::Pos2> = curve
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| {
+                    let x = rect.left() + i as f32 * rect.width() / n;
+                    let y = rect.bottom() - rect.height() * v.clamp(0.0, 1.0);
+                    egui::pos2(x, y)
+                })
+                .collect();
+            p.add(Shape::line(pts, Stroke::new(px(width), color)));
+        };
+
+        draw_curve(&rep.aim_curve, AIM_COLOR.gamma_multiply(0.9), 1.6);
+        draw_curve(&rep.speed_curve, SPEED_COLOR.gamma_multiply(0.9), 1.6);
+
+        // Legend in top-right corner.
+        let legend = format!("Aim {:.0}% · Speed {:.0}%", rep.aim_share * 100.0, (1.0 - rep.aim_share) * 100.0);
+        p.text(
+            egui::pos2(rect.right() - px(4.), rect.top() + px(2.)),
+            egui::Align2::RIGHT_TOP,
+            legend,
+            FontId::proportional(theme::small() * 0.9),
+            DIM,
+        );
+    }
+
+    fn std_breakdown_card(&self, ui: &mut Ui, rep: &StdReport) {
+        theme::card(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = px(3.);
+            ui.label(RichText::new("Difficulty Breakdown").strong().color(TEXT).size(theme::small()));
+
+            let max_attr = rep.aim.max(rep.speed).max(rep.flashlight).max(0.1);
+            std_bar(ui, "Aim", rep.aim, max_attr, AIM_COLOR);
+            std_bar(ui, "Speed", rep.speed, max_attr, SPEED_COLOR);
+            if rep.flashlight > 0.01 {
+                std_bar(ui, "Flashlight", rep.flashlight, max_attr, FL_COLOR);
+            }
+
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = px(10.);
+                theme::dim_small(ui, &format!("Slider Factor: {:.3}", rep.slider_factor));
+                theme::dim_small(ui, &format!("Speed Notes: {:.0}", rep.speed_note_count));
+            });
+
+            if !rep.skills.is_empty() {
+                ui.add_space(px(2.));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(px(4.), px(3.));
+                    for sk in &rep.skills {
+                        let alpha = (0.35 + sk.score as f32 * 0.55).clamp(0.35, 0.9);
+                        egui::Frame::new()
+                            .fill(ACCENT.gamma_multiply(alpha * 0.25))
+                            .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(alpha * 0.7)))
+                            .corner_radius(px(4.))
+                            .inner_margin(egui::Margin::symmetric(px(6.) as i8, px(2.) as i8))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(&sk.label).color(TEXT).size(theme::small()));
+                            });
+                    }
+                });
+            }
+        });
+    }
+
+    fn std_pp_card(&self, ui: &mut Ui, rep: &StdReport) {
+        if rep.pp_milestones.is_empty() {
+            return;
+        }
+        theme::card(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = px(3.);
+            ui.label(RichText::new("FC PP Milestones").strong().color(TEXT).size(theme::small()));
+            ui.horizontal(|ui| {
+                let n = rep.pp_milestones.len() as f32;
+                let col_w = (ui.available_width() - px(4.) * (n - 1.0)) / n.max(1.0);
+                ui.spacing_mut().item_spacing.x = px(4.);
+                for m in &rep.pp_milestones {
+                    ui.allocate_ui(Vec2::new(col_w, px(36.)), |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.label(RichText::new(format!("{:.0}%", m.acc)).color(DIM).size(theme::small() * 0.9));
+                            ui.label(RichText::new(format!("{:.0}", m.total)).strong().color(TEXT).size(theme::body()));
+                        })
+                        .response
+                        .on_hover_text(format!(
+                            "{:.0}% FC\nTotal: {:.1} pp\nAim: {:.1} pp\nSpeed: {:.1} pp\nAcc: {:.1} pp",
+                            m.acc, m.total, m.aim, m.speed, m.acc_pp
+                        ));
+                    });
+                }
+            });
+        });
+    }
+}
+
+fn std_bar(ui: &mut Ui, label: &str, value: f64, max_val: f64, color: Color32) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = px(6.);
+        ui.allocate_ui_with_layout(Vec2::new(px(62.), px(14.)), Layout::left_to_right(Align::Center), |ui| {
+            ui.label(RichText::new(label).color(DIM).size(theme::small()));
+        });
+        let bar_w = (ui.available_width() - px(44.)).max(px(24.));
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(bar_w, px(8.)), Sense::hover());
+        ui.painter().rect_filled(rect, px(3.), Color32::from_white_alpha(20));
+        let frac = (value / max_val.max(1e-6)).clamp(0.0, 1.0) as f32;
+        let fill = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width() * frac, rect.height()));
+        ui.painter().rect_filled(fill, px(3.), color);
+        ui.label(RichText::new(format!("{value:.2}")).color(TEXT).size(theme::small()));
+    });
+}
+
+fn star_color(stars: f64) -> Color32 {
+    if stars < 2.5 {
+        Color32::from_rgb(0x4f, 0xc3, 0xf7)
+    } else if stars < 4.0 {
+        Color32::from_rgb(0x66, 0xbb, 0x6a)
+    } else if stars < 5.3 {
+        Color32::from_rgb(0xf6, 0xc4, 0x53)
+    } else if stars < 6.5 {
+        Color32::from_rgb(0xf4, 0x72, 0xb6)
+    } else if stars < 8.0 {
+        Color32::from_rgb(0xc0, 0x84, 0xfc)
+    } else {
+        Color32::from_rgb(0x93, 0xc5, 0xfd)
+    }
+}

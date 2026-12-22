@@ -801,8 +801,8 @@ impl App {
         }
         if self.open.menu {
             // as big as its wider tab needs, Website charts, from the start (user 2026-11-22: it grew on the click)
-            open.push((side_id("menu"), builder(ctx, "DanLens · Settings", [584., 560.], above), |a, ui| {
-                if side(ui, "DanLens · Settings", |ui| a.menu_ui(ui)) {
+            open.push((side_id("menu"), builder(ctx, "OsuLens · Settings", [584., 560.], above), |a, ui| {
+                if side(ui, "OsuLens · Settings", |ui| a.menu_ui(ui)) {
                     a.open.menu = false;
                     a.open.profile = a.open.profile.filter(|first| *first);
                     (a.open.web, a.web.saved, a.web.loaded, a.open.cleanup, a.open.keys, a.open.rebind) = (false, false, false, false, false, None);

@@ -39,7 +39,7 @@ pub enum Event {
 }
 
 fn waiting() -> Obs {
-    Obs { source: Some("game"), note: "Waiting for osu!: start it and select a mania map".into(), ..Obs::default() }
+    Obs { source: Some("game"), note: "Waiting for osu!: start it and select a standard or mania map".into(), ..Obs::default() }
 }
 
 fn basename(p: Option<&PathBuf>) -> Option<String> {
@@ -65,8 +65,21 @@ pub struct Tracker {
     stable_files: HashMap<(PathBuf, Option<SystemTime>, u64), PathBuf>,
 }
 
-fn file_is_mania(path: &Path) -> bool {
-    std::fs::read(path).is_ok_and(|b| String::from_utf8_lossy(&b).lines().any(|l| l.strip_prefix("Mode:").is_some_and(|m| m.trim() == "3")))
+fn file_is_supported(path: &Path) -> bool {
+    let Ok(b) = std::fs::read(path) else { return false };
+    let text = String::from_utf8_lossy(&b);
+    let mut mode: Option<&str> = None;
+    for l in text.lines() {
+        let t = l.trim();
+        if let Some(m) = t.strip_prefix("Mode:") {
+            mode = Some(m.trim());
+            break;
+        }
+        if t.starts_with('[') && t != "[General]" && !t.is_empty() {
+            break;
+        }
+    }
+    matches!(mode, None | Some("0") | Some("3"))
 }
 
 impl Tracker {
@@ -203,7 +216,8 @@ impl Tracker {
         let own = rs["playerName"] == d["profile"]["name"]
             || d["client"] == "stable" && self.done.as_ref().is_some_and(|p| p["sha"].as_str() == rel.as_deref() && p["own"] == true);
         let (Some(rel), Some(path), true) = (rel, path, own) else { return };
-        if rs["mode"]["name"].as_str().unwrap_or("").to_lowercase() != "mania" {
+        let mode_name = rs["mode"]["name"].as_str().unwrap_or("").to_lowercase();
+        if mode_name != "mania" && mode_name != "osu" && mode_name != "standard" {
             return;
         }
         let played = rs["createdAt"].as_str().unwrap_or("");
@@ -236,12 +250,13 @@ impl Tracker {
         if d.get("error").is_some_and(|e| !e.is_null()) || d.get("beatmap").is_none() {
             return waiting();
         }
-        // stable opens on an osu!standard map; converts are unsupported, so only mania charts are analysed. tosu that can't
-        // reach the file (stable under Wine) leaves `mode` and `lastObject` at 0: then the file decides.
-        let reported = d["beatmap"]["mode"]["number"].as_i64().unwrap_or(3) == 3;
+        // Support both osu!standard (0) and osu!mania (3). If the game/tosu leaves `mode` and `lastObject` at 0 (e.g. Wine),
+        // let the `.osu` file itself decide.
+        let mode_num = d["beatmap"]["mode"]["number"].as_i64().unwrap_or(3);
+        let reported = mode_num == 0 || mode_num == 3;
         let unparsed = d["beatmap"]["time"]["lastObject"].as_f64() == Some(0.);
-        let path = if reported || unparsed { self.chart(d).filter(|p| reported || file_is_mania(p)) } else { None };
-        let mania = reported || path.is_some();
+        let path = if reported || unparsed { self.chart(d).filter(|p| reported || file_is_supported(p)) } else { None };
+        let supported = reported || path.is_some();
         let Some(state) = d["state"]["name"].as_str() else { return Obs { source: Some("game"), note: "unexpected tosu payload".into(), ..Obs::default() } };
         self.track(&state.to_lowercase(), d, path.as_ref());
         if state == "resultScreen" {
@@ -256,7 +271,7 @@ impl Tracker {
             self.live = d["beatmap"]["time"]["live"].as_f64();
         }
         let list = mods.get("array").or(Some(mods)).and_then(Value::as_array).cloned();
-        let note = if path.is_some() { note } else if mania { "selected map file not found".into() } else { "not an osu!mania map".into() };
+        let note = if path.is_some() { note } else if supported { "selected map file not found".into() } else { "not an osu!standard or osu!mania map".into() };
         Obs { source: Some("game"), path, rate, mods: list, bid: d["beatmap"]["id"].as_i64(), client: d["client"].as_str().map(str::to_string), note }
     }
 }
