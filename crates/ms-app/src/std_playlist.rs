@@ -804,9 +804,9 @@ impl App {
             ScrollArea::vertical()
                 .id_salt("std-playlist-rows")
                 .auto_shrink([false, false])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = px(4.);
-                let row_width = ui.available_width();
                 for &idx in indices.iter().take(cap) {
                     let e = &self.std_playlist.entries[idx];
                     let pb_opt = pb_map.get(e.path.as_path()).copied();
@@ -817,94 +817,81 @@ impl App {
                         Stroke::new(1.0, theme::BORDER)
                     };
                     let row_bg = self.card_bgs.get_by_path(&e.path).cloned();
-                    let frame = theme::card_frame(theme::CARD).stroke(stroke);
+                    let frame = theme::card_frame(if is_picked { theme::ROW_CURRENT } else { theme::CARD }).stroke(stroke);
                     theme::card_with_bg(ui, frame, row_bg.as_ref(), |ui| {
-                        ui.set_width((row_width - px(20.)).max(px(120.)));
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = px(2.);
+                        // Row 1: star rating + title on left, PP readout right-aligned (matching mania's row layout).
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = px(6.);
-                            // Fixed-width star column on the left.
-                            ui.allocate_ui_with_layout(egui::vec2(px(46.), px(20.)), Layout::left_to_right(Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(format!("{:.2}★", e.stars))
-                                        .strong()
-                                        .color(std_star_color(e.stars))
-                                        .size(theme::body()),
-                                );
-                            });
-                            // Reserve right-side action buttons FIRST so middle text never overlaps them.
-                            let right_reserve = px(if e.bid.is_some() { 54. } else { 22. });
-                            let mid_w = (ui.available_width() - right_reserve).max(px(60.));
-                            ui.allocate_ui_with_layout(egui::vec2(mid_w, 0.0), Layout::top_down(Align::Min), |ui| {
-                                ui.set_max_width(mid_w);
-                                ui.spacing_mut().item_spacing.y = px(1.);
-                                let title = format!("{} - {} [{}]", e.artist, e.title, e.version);
-                                let resp = ui.add(
-                                    egui::Label::new(RichText::new(&title).strong().color(TEXT))
-                                        .truncate()
-                                        .sense(Sense::click()),
-                                );
-                                let resp = resp.on_hover_text("Click to copy for osu! song search\nRight-click: snooze or remove.");
-                                if resp.clicked() {
-                                    let txt = e.search_text();
-                                    self.std_playlist.last_picked = Some(e.path.clone());
-                                    self.std_playlist.scan_status = format!("Copied: {txt}");
-                                    to_copy = Some(txt);
-                                }
-                                resp.context_menu(|ui| {
-                                    if ui.button("Snooze 12 h").clicked() {
-                                        to_snooze = Some(e.path.clone());
-                                        ui.close();
+                            let right_w = px(82.);
+                            let left_w = (ui.available_width() - right_w).max(px(60.));
+                            ui.scope(|ui| {
+                                ui.set_max_width(left_w);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = px(5.);
+                                    ui.label(
+                                        RichText::new(format!("{:.2}★", e.stars))
+                                            .strong()
+                                            .color(std_star_color(e.stars))
+                                            .size(theme::body()),
+                                    );
+                                    let title = format!("{} - {} [{}]", e.artist, e.title, e.version);
+                                    let resp = ui
+                                        .add(
+                                            egui::Label::new(RichText::new(&title).strong().color(TEXT))
+                                                .truncate()
+                                                .sense(Sense::click()),
+                                        )
+                                        .on_hover_text("Click to copy for osu! song search\nRight-click: snooze or remove.");
+                                    if resp.clicked() {
+                                        let txt = e.search_text();
+                                        self.std_playlist.last_picked = Some(e.path.clone());
+                                        self.std_playlist.scan_status = format!("Copied: {txt}");
+                                        to_copy = Some(txt);
                                     }
-                                    if ui.button("Remove").clicked() {
-                                        to_remove = Some(e.path.clone());
-                                        ui.close();
-                                    }
-                                });
-                                let meta = if self.std_playlist.tab == StdTab::Pp {
-                                    let est_98 = e.ss_pp * 0.85;
-                                    let gain = ref_pp
-                                        .map(|bp| {
-                                            let d = est_98 - bp;
-                                            if d >= 0.0 { format!(" · +{d:.0}pp") } else { format!(" · {d:.0}pp") }
-                                        })
-                                        .unwrap_or_default();
-                                    format!(
-                                        "{} · ~98% {:.0}pp{gain} · SS {:.0}pp · AR {:.1} · {:.0} BPM",
-                                        e.primary_skill, est_98, e.ss_pp, e.ar, e.bpm_main
-                                    )
-                                } else {
-                                    format!(
-                                        "{} · AR {:.1} · CS {:.1} · OD {:.1} · {:.0} BPM · {} · {:.0}pp SS",
-                                        e.primary_skill,
-                                        e.ar,
-                                        e.cs,
-                                        e.od,
-                                        e.bpm_main,
-                                        fmt::clock(e.drain_secs),
-                                        e.ss_pp
-                                    )
-                                };
-                                ui.add(egui::Label::new(RichText::new(meta).color(DIM).size(theme::small())).truncate());
-                                if !e.mods.is_empty() || pb_opt.is_some() {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = px(6.);
-                                        if !e.mods.is_empty() {
-                                            ui.label(RichText::new(&e.mods).color(ACCENT).size(theme::small() * 0.9));
+                                    resp.context_menu(|ui| {
+                                        if ui.button("Snooze 12 h").clicked() {
+                                            to_snooze = Some(e.path.clone());
+                                            ui.close();
                                         }
-                                        if let Some(pb) = pb_opt {
-                                            let pb_txt = match pb.pp {
-                                                Some(pp) => format!("PB {} {:.1}% {:.0}pp", pb.rank, pb.accuracy, pp),
-                                                None => format!("PB {} {:.1}%", pb.rank, pb.accuracy),
-                                            };
-                                            ui.label(RichText::new(pb_txt).color(Color32::from_rgb(0x4a, 0xde, 0x80)).size(theme::small() * 0.9));
+                                        if ui.button("Remove").clicked() {
+                                            to_remove = Some(e.path.clone());
+                                            ui.close();
                                         }
                                     });
-                                }
+                                });
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.spacing_mut().item_spacing.x = px(4.);
+                                let pp_txt = if self.std_playlist.tab == StdTab::Pp {
+                                    format!("~{:.0}pp", e.ss_pp * 0.85)
+                                } else {
+                                    format!("{:.0}pp SS", e.ss_pp)
+                                };
+                                let pp_tip = if self.std_playlist.tab == StdTab::Pp {
+                                    let est_98 = e.ss_pp * 0.85;
+                                    match ref_pp {
+                                        Some(bp) => format!("Est. 98% FC: {est_98:.0}pp ({:+.0}pp vs best)\nSS: {:.0}pp", est_98 - bp, e.ss_pp),
+                                        None => format!("Est. 98% FC: {est_98:.0}pp\nSS: {:.0}pp", e.ss_pp),
+                                    }
+                                } else {
+                                    format!("100% FC (SS): {:.0}pp", e.ss_pp)
+                                };
+                                ui.label(RichText::new(pp_txt).strong().color(TEXT))
+                                    .on_hover_text(pp_tip);
+                            });
+                        });
+                        // Row 2: metadata on left, PB / mods / Web / × right-aligned.
+                        ui.horizontal(|ui| {
+                            let meta = if self.std_playlist.tab == StdTab::Pp {
+                                format!("{} · AR {:.1} · {:.0} BPM", e.primary_skill, e.ar, e.bpm_main)
+                            } else {
+                                format!("{} · AR {:.1} · CS {:.1} · {:.0} BPM · {}", e.primary_skill, e.ar, e.cs, e.bpm_main, fmt::clock(e.drain_secs))
+                            };
+                            theme::dim_small(ui, meta);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = px(5.);
                                 if ui
-                                    .add(egui::Button::new(RichText::new("×").color(DIM)).frame(false))
+                                    .add(egui::Button::new(RichText::new("×").color(DIM).size(theme::small())).frame(false))
                                     .on_hover_text("Remove from standard playlist")
                                     .clicked()
                                 {
@@ -918,6 +905,16 @@ impl App {
                                     {
                                         ms_rec::navigation::open_beatmap_page(bid, &self.units.client);
                                     }
+                                }
+                                if !e.mods.is_empty() {
+                                    ui.label(RichText::new(&e.mods).color(ACCENT).size(theme::small() * 0.9));
+                                }
+                                if let Some(pb) = pb_opt {
+                                    let pb_txt = match pb.pp {
+                                        Some(pp) => format!("PB {} {:.0}pp", pb.rank, pp),
+                                        None => format!("PB {}", pb.rank),
+                                    };
+                                    ui.label(RichText::new(pb_txt).color(Color32::from_rgb(0x4a, 0xde, 0x80)).size(theme::small() * 0.9));
                                 }
                             });
                         });
