@@ -57,6 +57,13 @@ pub struct PpMilestone {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ModPp {
+    pub mods: String,
+    pub stars: f64,
+    pub ss_pp: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BpmStats {
     pub min: f64,
     pub main: f64,
@@ -104,8 +111,9 @@ pub struct StdReport {
     pub n_spinners: u32,
     pub n_objects: u32,
 
-    // PP milestones (FC)
+    // PP milestones (FC) and common mod SS comparisons
     pub pp_milestones: Vec<PpMilestone>,
+    pub mod_ss_pp: Vec<ModPp>,
 
     // Normalized & raw strain timelines (400 ms / rate sections, downsampled to <= 120 buckets for UI)
     pub timeline: Vec<f64>,
@@ -458,6 +466,28 @@ pub fn analyze_bytes(data: &[u8], rate: f64, mods: &str) -> Result<StdReport, St
         })
         .collect();
 
+    let mod_ss_pp: Vec<ModPp> = [("", "NM"), ("HD", "HD"), ("HR", "HR"), ("DT", "DT")]
+        .iter()
+        .filter_map(|&(tag, label)| {
+            let b = mods_bits(tag);
+            let a = match Difficulty::new().mods(b).lazer(true).calculate(&map) {
+                DifficultyAttributes::Osu(a) => a,
+                _ => return None,
+            };
+            let stars = a.stars;
+            let ss_pp = match Performance::new(DifficultyAttributes::Osu(a))
+                .lazer(true)
+                .mods(b)
+                .accuracy(100.0)
+                .calculate()
+            {
+                PerformanceAttributes::Osu(p) => p.pp,
+                _ => return None,
+            };
+            Some(ModPp { mods: label.to_string(), stars, ss_pp })
+        })
+        .collect();
+
     // Compute strain timelines (aim & speed).
     let (timeline, aim_curve, speed_curve) = match diff.strains(&map) {
         Strains::Osu(s) => {
@@ -518,6 +548,7 @@ pub fn analyze_bytes(data: &[u8], rate: f64, mods: &str) -> Result<StdReport, St
         n_spinners: attrs.n_spinners,
         n_objects: attrs.n_objects(),
         pp_milestones,
+        mod_ss_pp,
         timeline,
         aim_curve,
         speed_curve,

@@ -417,6 +417,21 @@ impl App {
                     });
                 }
             });
+            if !rep.mod_ss_pp.is_empty() {
+                ui.add_space(px(3.));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = px(8.);
+                    theme::dim_small(ui, "SS by mod:");
+                    for mp in &rep.mod_ss_pp {
+                        ui.label(
+                            RichText::new(format!("{} {:.0}pp", mp.mods, mp.ss_pp))
+                                .color(DIM)
+                                .size(theme::small() * 0.9),
+                        )
+                        .on_hover_text(format!("{} 100% FC\n{:.2}★ · {:.1} pp", mp.mods, mp.stars, mp.ss_pp));
+                    }
+                });
+            }
         });
     }
 
