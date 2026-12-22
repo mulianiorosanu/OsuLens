@@ -49,6 +49,7 @@ impl App {
             self.request_save();
         }
 
+        let start_y = ui.cursor().top();
         if !self.s.display.std.compact {
             // Difficulty breakdown & skillset chips card.
             if self.s.display.std.show_breakdown {
@@ -64,6 +65,14 @@ impl App {
         // Post-play result card (when a standard play on this map has finished).
         if let Some(res) = self.std_result.clone().filter(|r| r.path == a.path) {
             self.std_result_card(ui, &res);
+        }
+        let s = theme::scale();
+        if s > 0. {
+            let measured = (ui.cursor().top() - start_y) / s;
+            if measured >= 0. && (measured - self.std_extra_h).abs() > 1. {
+                self.std_extra_h = measured;
+                ui.ctx().request_repaint();
+            }
         }
     }
 

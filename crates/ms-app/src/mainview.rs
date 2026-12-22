@@ -746,9 +746,10 @@ impl App {
         let detail_height = if self.s.details && !is_std_shown { rows * px(BAR_ROW) + px(CARD_PAD) + px(CARD_GAP) } else { 0. };
         let std_extra_base = if is_std_shown && !self.s.display.std.compact {
             let has_res = analysis.as_ref().is_some_and(|a| self.std_result.as_ref().is_some_and(|r| r.path == a.path));
-            (if self.s.display.std.show_breakdown { 132. + CARD_GAP } else { 0. })
+            let est = (if self.s.display.std.show_breakdown { 132. + CARD_GAP } else { 0. })
                 + (if self.s.display.std.show_pp { 96. + CARD_GAP } else { 0. })
-                + (if has_res { 104. + CARD_GAP } else { 0. })
+                + (if has_res { 104. + CARD_GAP } else { 0. });
+            if self.std_extra_h > 10. { self.std_extra_h.clamp(40., 460.) } else { est }
         } else {
             0.
         };

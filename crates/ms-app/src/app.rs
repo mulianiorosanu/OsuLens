@@ -186,6 +186,7 @@ pub struct App {
     pub extra: f32, // height the details & dan card add to the window now
     pub extra_scale: f32, // the window's scale `extra` was measured at
     pub dan_card_h: f32, // last measured unscaled height of the 4K Dan Estimates card
+    pub std_extra_h: f32, // last measured unscaled height of osu!standard Breakdown/PP/Last Play cards
     pub preview_rate: Option<f64>, // optional rate override for scouting dans without changing osu! mods
     pub dan_filter: Option<(usize, usize)>, // optional Reform 4K tier range filter (0..=19 into DAN_ORDER) for playlist view
     pub session_started: Instant,
@@ -245,7 +246,7 @@ impl App {
             obs: Obs { note: "starting…".into(), ..Obs::default() }, shown: None, pending: None, generation: 0, requested: None, live: None, card: None, card_note: None,
             views: MODES.into_iter().map(|m| (m, view())).collect(), stats: None, cleanup: Default::default(), stats_open: false, stats_wait: None, chips_open: HashSet::new(), revision: 0, selection_id: 0,
             units, result: None, result_dan: None, status_text: String::new(), delivery: None, jobs: Vec::new(), blocker: None, foot: String::new(), recs_opened: None, open: Open::default(), save_at: None, page: None, tracking, debug,
-            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., preview_rate: None, dan_filter: None, session_started: Instant::now(), session_plays: 0, session_best_ma: None, session_best_reform: None, show_ln_layer: false, show_jack_layer: false, last_timing: None, std_result: None, std_playlist: crate::std_playlist::StdPlaylist::load(), std_history: crate::std_playlist::StdHistory::load(), game_mode_filter: GameModeFilter::Auto, clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
+            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., std_extra_h: 0., preview_rate: None, dan_filter: None, session_started: Instant::now(), session_plays: 0, session_best_ma: None, session_best_reform: None, show_ln_layer: false, show_jack_layer: false, last_timing: None, std_result: None, std_playlist: crate::std_playlist::StdPlaylist::load(), std_history: crate::std_playlist::StdHistory::load(), game_mode_filter: GameModeFilter::Auto, clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
         };
         app.auto_keys(true);
         if !debug && asks_profile(&app.db) {
