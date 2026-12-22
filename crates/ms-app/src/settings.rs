@@ -56,6 +56,30 @@ impl Default for DanDisplay {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+/// Visibility and curve-layer toggles for the osu!standard view.
+pub struct StdDisplay {
+    pub compact: bool,
+    pub show_breakdown: bool,
+    pub show_pp: bool,
+    pub show_aim_curve: bool,
+    pub show_speed_curve: bool,
+    pub show_combined_curve: bool,
+}
+
+impl Default for StdDisplay {
+    fn default() -> Self {
+        Self {
+            compact: false,
+            show_breakdown: true,
+            show_pp: true,
+            show_aim_curve: true,
+            show_speed_curve: true,
+            show_combined_curve: false,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
 /// Configurable keyboard shortcuts for the main and playlist windows (stored by `egui::Key::name()`).
 pub struct Keybindings {
     pub rate_down: String,
@@ -180,6 +204,7 @@ pub struct Display {
     pub o2jam: bool, // O2Jam level beside the dan (7K), off by default
     pub dan_estimates: bool, // Dan-Overlay 4K dan estimates card
     pub dan: DanDisplay,
+    pub std: StdDisplay,
     pub prediction: bool, // expected accuracy, form, PP gain
     pub rating: bool,
     pub skills: usize,
@@ -491,6 +516,18 @@ impl Ui {
                         playlists: df("playlists"),
                     }
                 },
+                std: {
+                    let sd = &d["std"];
+                    let sf = |k: &str, def: bool| sd[k].as_bool().unwrap_or(def);
+                    StdDisplay {
+                        compact: sf("compact", false),
+                        show_breakdown: sf("show_breakdown", true),
+                        show_pp: sf("show_pp", true),
+                        show_aim_curve: sf("show_aim_curve", true),
+                        show_speed_curve: sf("show_speed_curve", true),
+                        show_combined_curve: sf("show_combined_curve", false),
+                    }
+                },
                 prediction: flag("prediction"),
                 rating: flag("rating"),
                 nps: flag("nps"),
@@ -553,6 +590,7 @@ impl Ui {
                "recs_pos": self.recs_pos.map(|p| [p.0, p.1]), "pos": self.win_pos.map(|p| [p.0, p.1]), "recs_open": self.recs_open,
                "stats_keys": self.stats_keys.map_or(json!("all"), |k| json!(k)), "stats_expanded": self.expanded.iter().map(|(k, g)| format!("{k}:{g}")).collect::<Vec<_>>(), "chart_hints": self.chart_hints});
         v["display"]["dan"] = json!({"compact": d.dan.compact, "reform_isor": d.dan.reform_isor, "reform_legacy": d.dan.reform_legacy, "reform_minacalc": d.dan.reform_minacalc, "celestial_isor": d.dan.celestial_isor, "celestial_legacy": d.dan.celestial_legacy, "signicial": d.dan.signicial, "shoegazer": d.dan.shoegazer, "ln_course": d.dan.ln_course, "playlists": d.dan.playlists});
+        v["display"]["std"] = json!({"compact": d.std.compact, "show_breakdown": d.std.show_breakdown, "show_pp": d.std.show_pp, "show_aim_curve": d.std.show_aim_curve, "show_speed_curve": d.std.show_speed_curve, "show_combined_curve": d.std.show_combined_curve});
         v["by_count"] = json!(self.by_count); // past json!'s recursion limit
         v["skill_by_count"] = json!(self.skill_by_count);
         v["skill_on_top"] = json!(self.skill_on_top);

@@ -27,28 +27,32 @@ impl App {
             self.std_head(ui, rep);
             self.std_stats_row(ui, rep);
 
-            if !self.std_compact && self.s.display.timeline && !rep.timeline.is_empty() {
+            if !self.s.display.std.compact && self.s.display.timeline && !rep.timeline.is_empty() {
                 let reserved = foot + px(165.);
                 let height = (ui.available_height() - reserved).clamp(px(48.), px(120.));
                 self.std_timeline(ui, rep, height);
             }
         });
+        let mut changed = false;
         hero.response.context_menu(|ui| {
-            ui.checkbox(&mut self.std_compact, "Compact mode (OBS)");
+            changed |= ui.checkbox(&mut self.s.display.std.compact, "Compact mode (OBS)").changed();
             ui.separator();
-            ui.checkbox(&mut self.s.display.timeline, "Strain timeline");
-            ui.checkbox(&mut self.std_show_breakdown, "Difficulty Breakdown");
-            ui.checkbox(&mut self.std_show_pp, "FC PP Milestones");
+            changed |= ui.checkbox(&mut self.s.display.timeline, "Strain timeline").changed();
+            changed |= ui.checkbox(&mut self.s.display.std.show_breakdown, "Difficulty Breakdown").changed();
+            changed |= ui.checkbox(&mut self.s.display.std.show_pp, "FC PP Milestones").changed();
         });
+        if changed {
+            self.request_save();
+        }
 
-        if !self.std_compact {
+        if !self.s.display.std.compact {
             // Difficulty breakdown & skillset chips card.
-            if self.std_show_breakdown {
+            if self.s.display.std.show_breakdown {
                 self.std_breakdown_card(ui, rep);
             }
 
             // PP milestones card.
-            if self.std_show_pp {
+            if self.s.display.std.show_pp {
                 self.std_pp_card(ui, rep);
             }
         }
@@ -239,22 +243,26 @@ impl App {
             p.add(Shape::line(c_pts, Stroke::new(px(width), color)));
         };
 
-        if self.std_show_combined_curve && pts.len() >= 2 {
+        if self.s.display.std.show_combined_curve && pts.len() >= 2 {
             let norm: Vec<f32> = pts.iter().map(|&v| (v / top).clamp(0.0, 1.0) as f32).collect();
             draw_curve(&norm, TEXT.gamma_multiply(0.55), 1.3);
         }
-        if self.std_show_aim_curve {
+        if self.s.display.std.show_aim_curve {
             draw_curve(&rep.aim_curve, AIM_COLOR.gamma_multiply(0.9), 1.6);
         }
-        if self.std_show_speed_curve {
+        if self.s.display.std.show_speed_curve {
             draw_curve(&rep.speed_curve, SPEED_COLOR.gamma_multiply(0.9), 1.6);
         }
 
+        let mut layer_changed = false;
         response.context_menu(|ui| {
-            ui.checkbox(&mut self.std_show_aim_curve, "Aim strain curve");
-            ui.checkbox(&mut self.std_show_speed_curve, "Speed strain curve");
-            ui.checkbox(&mut self.std_show_combined_curve, "Combined strain curve");
+            layer_changed |= ui.checkbox(&mut self.s.display.std.show_aim_curve, "Aim strain curve").changed();
+            layer_changed |= ui.checkbox(&mut self.s.display.std.show_speed_curve, "Speed strain curve").changed();
+            layer_changed |= ui.checkbox(&mut self.s.display.std.show_combined_curve, "Combined strain curve").changed();
         });
+        if layer_changed {
+            self.request_save();
+        }
 
         // Peak marker tick along the bottom edge.
         let peak_idx = (0..pts.len())
