@@ -1,5 +1,5 @@
 //! OsuLens: glanceable osu!standard & osu!mania difficulty viewer and practice playlists.
-#![cfg_attr(windows, windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 mod app;
 mod backdrop;
 mod cleanup;
