@@ -316,7 +316,8 @@ impl App {
         response.on_hover_text_at_pointer(lines.join("\n"));
     }
 
-    fn std_breakdown_card(&self, ui: &mut Ui, rep: &StdReport) {
+    fn std_breakdown_card(&mut self, ui: &mut Ui, rep: &StdReport) {
+        let mut clicked_skill: Option<String> = None;
         theme::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = px(3.);
             ui.label(RichText::new("Difficulty Breakdown").strong().color(TEXT).size(theme::small()));
@@ -340,18 +341,27 @@ impl App {
                     ui.spacing_mut().item_spacing = Vec2::new(px(4.), px(3.));
                     for sk in &rep.skills {
                         let alpha = (0.35 + sk.score as f32 * 0.55).clamp(0.35, 0.9);
-                        egui::Frame::new()
-                            .fill(ACCENT.gamma_multiply(alpha * 0.25))
-                            .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(alpha * 0.7)))
-                            .corner_radius(px(4.))
-                            .inner_margin(egui::Margin::symmetric(px(6.) as i8, px(2.) as i8))
-                            .show(ui, |ui| {
-                                ui.label(RichText::new(&sk.label).color(TEXT).size(theme::small()));
-                            });
+                        let resp = ui
+                            .add(
+                                egui::Button::new(RichText::new(&sk.label).color(TEXT).size(theme::small()))
+                                    .fill(ACCENT.gamma_multiply(alpha * 0.25))
+                                    .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(alpha * 0.7)))
+                                    .corner_radius(px(4.)),
+                            )
+                            .on_hover_text(format!("Open osu!standard Playlist filtered to \"{}\"", sk.label));
+                        if resp.clicked() {
+                            clicked_skill = Some(sk.label.clone());
+                        }
                     }
                 });
             }
         });
+        if let Some(sk) = clicked_skill {
+            self.std_playlist.skill = sk;
+            self.game_mode_filter = crate::app::GameModeFilter::Standard;
+            self.s.recs_open = true;
+            self.request_save();
+        }
     }
 
     fn std_pp_card(&self, ui: &mut Ui, rep: &StdReport) {
