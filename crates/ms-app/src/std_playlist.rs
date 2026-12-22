@@ -67,7 +67,18 @@ fn open_std_db() -> rusqlite::Result<Connection> {
             played_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_std_scores_path ON std_scores(path);
-        CREATE INDEX IF NOT EXISTS idx_std_scores_played ON std_scores(played_at);",
+        CREATE INDEX IF NOT EXISTS idx_std_scores_played ON std_scores(played_at);
+        CREATE TABLE IF NOT EXISTS std_top_plays (
+            bid INTEGER PRIMARY KEY,
+            pp REAL NOT NULL,
+            stars REAL NOT NULL,
+            acc REAL NOT NULL,
+            rank TEXT NOT NULL,
+            mods TEXT NOT NULL,
+            title TEXT NOT NULL,
+            played_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_std_top_pp ON std_top_plays(pp);",
     )?;
     Ok(conn)
 }
@@ -288,9 +299,22 @@ pub struct StdScoreRecord {
     pub played_at: i64,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StdTopPlay {
+    pub bid: i64,
+    pub pp: f64,
+    pub stars: f64,
+    pub acc: f64,
+    pub rank: String,
+    pub mods: String,
+    pub title: String,
+    pub played_at: String,
+}
+
 #[derive(Default)]
 pub struct StdHistory {
     pub records: Vec<StdScoreRecord>,
+    pub top_plays: Vec<StdTopPlay>,
     pub session_plays: u32,
     pub session_best_pp: Option<f64>,
 }
@@ -298,6 +322,7 @@ pub struct StdHistory {
 impl StdHistory {
     pub fn load() -> Self {
         let mut records = Vec::new();
+        let mut top_plays = Vec::new();
         if let Ok(conn) = open_std_db() {
             let existing: i64 = conn
                 .query_row("SELECT COUNT(*) FROM std_scores", [], |r| r.get(0))
@@ -334,8 +359,59 @@ impl StdHistory {
                     records = rows.flatten().collect();
                 }
             }
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT bid, pp, stars, acc, rank, mods, title, played_at
+                 FROM std_top_plays ORDER BY pp DESC",
+            ) {
+                if let Ok(rows) = stmt.query_map([], |r| {
+                    Ok(StdTopPlay {
+                        bid: r.get(0)?,
+                        pp: r.get(1)?,
+                        stars: r.get(2)?,
+                        acc: r.get(3)?,
+                        rank: r.get(4)?,
+                        mods: r.get(5)?,
+                        title: r.get(6)?,
+                        played_at: r.get(7)?,
+                    })
+                }) {
+                    top_plays = rows.flatten().collect();
+                }
+            }
         }
-        Self { records, session_plays: 0, session_best_pp: None }
+        Self { records, top_plays, session_plays: 0, session_best_pp: None }
+    }
+
+    pub fn replace_top_plays(&mut self, mut plays: Vec<StdTopPlay>) {
+        plays.sort_by(|a, b| b.pp.total_cmp(&a.pp));
+        if let Ok(conn) = open_std_db() {
+            if let Ok(tx) = conn.unchecked_transaction() {
+                let _ = tx.execute("DELETE FROM std_top_plays", []);
+                for p in &plays {
+                    let _ = tx.execute(
+                        "INSERT OR REPLACE INTO std_top_plays (bid, pp, stars, acc, rank, mods, title, played_at)
+                         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                        params![p.bid, p.pp, p.stars, p.acc, p.rank, p.mods, p.title, p.played_at],
+                    );
+                }
+                let _ = tx.commit();
+            }
+        }
+        self.top_plays = plays;
+    }
+
+    /// Return `(top1_pp, sweet_spot_pp, floor_pp, avg_top_stars)` from synced online top plays.
+    pub fn top_stats(&self) -> Option<(f64, f64, f64, f64)> {
+        if self.top_plays.is_empty() {
+            return None;
+        }
+        let n = self.top_plays.len();
+        let top1 = self.top_plays[0].pp;
+        let sweet = self.top_plays[n.min(20) - 1].pp;
+        let floor = self.top_plays[n - 1].pp;
+        let avg_sr_n = n.min(25);
+        let avg_sr = self.top_plays.iter().take(avg_sr_n).map(|p| p.stars).sum::<f64>() / avg_sr_n as f64;
+        Some((top1, sweet, floor, avg_sr))
     }
 
     pub fn record(&mut self, res: &crate::app::StdResult) {
@@ -420,6 +496,7 @@ pub struct StdPlaylist {
     pub last_picked: Option<PathBuf>,
     pub show_snoozed: bool,
     pub scanning: bool,
+    pub syncing_top: bool,
     pub scan_status: String,
     pub scan_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub scan_added: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -502,6 +579,7 @@ impl StdPlaylist {
             last_picked: None,
             show_snoozed: false,
             scanning: false,
+            syncing_top: false,
             scan_status: String::new(),
             scan_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             scan_added: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -726,6 +804,7 @@ impl App {
         let mut to_remove: Option<PathBuf> = None;
         let mut to_snooze: Option<PathBuf> = None;
         let mut start_scan = false;
+        let mut sync_top = false;
         let current_std = self
             .analysis()
             .and_then(|a| a.std_report.as_ref().map(|r| (a.path.clone(), r.clone())));
@@ -811,6 +890,13 @@ impl App {
         ui.add_space(px(4.));
 
         let (_, hist_best_pp, _, _) = self.std_history.summary();
+        let top_stats = self.std_history.top_stats();
+        let top_by_bid: std::collections::HashMap<i64, f64> = self
+            .std_history
+            .top_plays
+            .iter()
+            .map(|p| (p.bid, p.pp))
+            .collect();
         // Build O(1) PB lookup map once per frame instead of linear-scanning std_history per row.
         let mut pb_map: std::collections::HashMap<&std::path::Path, &StdScoreRecord> =
             std::collections::HashMap::with_capacity(self.std_history.records.len().min(512));
@@ -829,9 +915,15 @@ impl App {
                 })
                 .or_insert(r);
         }
-        let ref_pp = hist_best_pp
+        // Prefer real online osu!standard top plays (#20 sweet spot & #100 floor) when synced.
+        let ref_pp = top_stats
+            .map(|(_, sweet, _, _)| sweet)
+            .or(hist_best_pp)
             .or_else(|| current_std.as_ref().and_then(|(_, r)| r.pp_milestones.last().map(|m| m.total * 0.85)));
-        let ref_sr = current_std.as_ref().map(|(_, r)| r.stars);
+        let floor_pp = top_stats.map(|(_, _, floor, _)| floor);
+        let ref_sr = top_stats
+            .map(|(_, _, _, avg_sr)| avg_sr)
+            .or_else(|| current_std.as_ref().map(|(_, r)| r.stars));
         let active_mod = if self.std_playlist.tab == StdTab::Pp {
             self.std_playlist.pp_mod.clone()
         } else {
@@ -860,11 +952,26 @@ impl App {
                             return false;
                         }
                     }
+                    // Skip maps already beaten with higher PP in the player's online top 100.
+                    if let Some(bid) = e.bid {
+                        if let Some(&top_pp) = top_by_bid.get(&bid) {
+                            if eff_ss > 0.0 && top_pp >= eff_ss * 0.97 {
+                                return false;
+                            }
+                        }
+                    }
+                    // When online top plays are synced, only show maps whose ~98% FC can enter the top 100.
+                    if let Some(floor) = floor_pp {
+                        if eff_ss * 0.95 < floor {
+                            return false;
+                        }
+                    }
                     true
                 })
                 .collect();
             if pl.sort == StdSort::Recommended {
                 let target_pp = ref_pp.unwrap_or(0.0);
+                let top1_pp = top_stats.map(|(t1, _, _, _)| t1).unwrap_or(target_pp * 1.25);
                 list.sort_by(|&a, &b| {
                     let score = |i: usize| -> f64 {
                         let e = &pl.entries[i];
@@ -872,11 +979,14 @@ impl App {
                         let est_98 = eff_ss * 0.85;
                         if target_pp > 10.0 {
                             let gain = est_98 - target_pp;
-                            if gain >= -target_pp * 0.15 {
-                                -gain.abs() + if gain > 0.0 { 15.0 } else { 0.0 }
-                            } else {
-                                -1000.0 + est_98
+                            let mut s = -gain.abs();
+                            if gain > 0.0 && est_98 <= top1_pp * 1.25 {
+                                s += 25.0; // sweet spot: beats #20 without being absurdly over-ranked
                             }
+                            if let Some(sr) = ref_sr {
+                                s -= (eff_sr - sr).abs() * 12.0;
+                            }
+                            s
                         } else if let Some(sr) = ref_sr {
                             -(eff_sr - sr).abs()
                         } else {
@@ -946,6 +1056,14 @@ impl App {
                 .clicked()
             {
                 start_scan = true;
+            }
+            let sync_lbl = if self.std_playlist.syncing_top { "Syncing…" } else { "Sync Top" };
+            if ui
+                .add_enabled(!self.std_playlist.syncing_top, theme::Btn::new(sync_lbl))
+                .on_hover_text("Fetch your online osu!standard top 100 plays from osu.ppy.sh to tailor PP recommendations")
+                .clicked()
+            {
+                sync_top = true;
             }
             let sort_lbl = format!("Sort: {}", self.std_playlist.sort.label());
             if theme::button(ui, &sort_lbl)
@@ -1256,8 +1374,17 @@ impl App {
             });
         }
 
+        if let Some((top1, sweet, floor, avg_sr)) = top_stats {
+            theme::dim_small(
+                ui,
+                format!("Top 1: {top1:.0}pp · #20: {sweet:.0}pp · #100: {floor:.0}pp · Avg {avg_sr:.2}★"),
+            );
+        }
         if start_scan {
             self.start_std_scan();
+        }
+        if sync_top {
+            self.sync_std_top_plays();
         }
         if self.std_playlist.write_prefs(&mut self.s.display.std) {
             self.request_save();
@@ -1347,6 +1474,63 @@ impl App {
                     }
                 }
                 mail.send(crate::app::Msg::StdScanDone(added));
+            })
+            .ok();
+    }
+
+    /// Fetch the player's online osu!standard top 100 plays from osu.ppy.sh (no API key needed).
+    fn sync_std_top_plays(&mut self) {
+        if self.std_playlist.syncing_top {
+            return;
+        }
+        let user_id = ms_data::store::kv_get(&self.db, "user_id")
+            .and_then(|v| v.as_i64())
+            .or_else(|| {
+                ms_data::store::kv_get(&self.db, "website_user")
+                    .and_then(|v| v.get("id").and_then(|x| x.as_i64()))
+            });
+        let Some(id) = user_id else {
+            self.std_playlist.scan_status = "No osu! user ID linked yet (link your profile in Settings).".to_string();
+            return;
+        };
+        self.std_playlist.syncing_top = true;
+        self.std_playlist.scan_status = "Fetching osu!standard top 100 plays…".to_string();
+        let mail = self.mail.clone();
+        std::thread::Builder::new()
+            .name("std-top-plays".into())
+            .spawn(move || {
+                let url = format!("https://osu.ppy.sh/users/{id}/scores/best?mode=osu&limit=100");
+                let res = (|| -> Result<Vec<StdTopPlay>, String> {
+                    let resp = ureq::get(&url)
+                        .set("User-Agent", "osulens/1.0")
+                        .set("Accept", "application/json")
+                        .call()
+                        .map_err(|e| e.to_string())?;
+                    let body = resp.into_string().map_err(|e| e.to_string())?;
+                    let rows: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+                    let mut out = Vec::new();
+                    for s in rows.as_array().map_or(&[][..], Vec::as_slice) {
+                        let Some(bid) = s["beatmap_id"].as_i64() else { continue };
+                        let Some(pp) = s["pp"].as_f64().filter(|&p| p > 0.0) else { continue };
+                        let stars = s["beatmap"]["difficulty_rating"].as_f64().unwrap_or(0.0);
+                        let acc = s["accuracy"].as_f64().unwrap_or(0.0) * 100.0;
+                        let rank = s["rank"].as_str().unwrap_or("").to_string();
+                        let mods = s["mods"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|m| m["acronym"].as_str().or_else(|| m.as_str()))
+                                    .collect::<Vec<_>>()
+                                    .join("")
+                            })
+                            .unwrap_or_default();
+                        let title = s["beatmapset"]["title"].as_str().unwrap_or("").to_string();
+                        let played_at = s["ended_at"].as_str().unwrap_or("").to_string();
+                        out.push(StdTopPlay { bid, pp, stars, acc, rank, mods, title, played_at });
+                    }
+                    Ok(out)
+                })();
+                mail.send(crate::app::Msg::StdTopPlays(res));
             })
             .ok();
     }

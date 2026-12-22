@@ -58,6 +58,7 @@ pub enum Msg {
     StdPlay(StdResult),
     StdScanEntry(Box<crate::std_playlist::StdPlaylistEntry>),
     StdScanDone(usize),
+    StdTopPlays(Result<Vec<crate::std_playlist::StdTopPlay>, String>),
     Raise,
     Web(Box<crate::windows::WebInfo>),
     Backdrop(std::path::PathBuf, Option<Box<crate::backdrop::Images>>),
@@ -980,6 +981,19 @@ impl App {
                     } else {
                         format!("Scan complete: added {added} standard map{}.", if added == 1 { "" } else { "s" })
                     };
+                }
+                Msg::StdTopPlays(res) => {
+                    self.std_playlist.syncing_top = false;
+                    match res {
+                        Ok(plays) => {
+                            let n = plays.len();
+                            self.std_history.replace_top_plays(plays);
+                            self.std_playlist.scan_status = format!("Synced {n} osu!standard top plays.");
+                        }
+                        Err(e) => {
+                            self.std_playlist.scan_status = format!("Top plays sync failed: {e}");
+                        }
+                    }
                 }
                 Msg::Raise => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
                 Msg::Web(info) => self.web_show(*info),
