@@ -616,6 +616,13 @@ impl StdPlaylist {
             "unplayed" => PlayedFilter::Unplayed,
             _ => PlayedFilter::All,
         };
+        self.random_mode = p.pl_random;
+        if self.random_mode {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_nanos() as u64);
+            self.random_seed = nanos.wrapping_add(1);
+        }
     }
 
     pub fn write_prefs(&self, p: &mut crate::settings::StdDisplay) -> bool {
@@ -641,7 +648,8 @@ impl StdPlaylist {
             || p.pl_skill != self.skill
             || (p.pl_min_sr - self.min_sr).abs() > 1e-3
             || (p.pl_max_sr - self.max_sr).abs() > 1e-3
-            || p.pl_played != played;
+            || p.pl_played != played
+            || p.pl_random != self.random_mode;
         if changed {
             p.pl_tab = tab;
             p.pl_pp_mod = self.pp_mod.clone();
@@ -650,6 +658,7 @@ impl StdPlaylist {
             p.pl_min_sr = self.min_sr;
             p.pl_max_sr = self.max_sr;
             p.pl_played = played;
+            p.pl_random = self.random_mode;
         }
         changed
     }

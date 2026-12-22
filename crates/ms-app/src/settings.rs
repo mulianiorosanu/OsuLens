@@ -71,6 +71,7 @@ pub struct StdDisplay {
     pub pl_min_sr: f64,
     pub pl_max_sr: f64,
     pub pl_played: String,
+    pub pl_random: bool,
 }
 
 impl Default for StdDisplay {
@@ -89,6 +90,7 @@ impl Default for StdDisplay {
             pl_min_sr: 0.0,
             pl_max_sr: 12.0,
             pl_played: "all".to_string(),
+            pl_random: false,
         }
     }
 }
@@ -548,6 +550,7 @@ impl Ui {
                         pl_min_sr: sd["pl_min_sr"].as_f64().unwrap_or(0.0).clamp(0.0, 12.0),
                         pl_max_sr: sd["pl_max_sr"].as_f64().unwrap_or(12.0).clamp(0.0, 12.0),
                         pl_played: ss("pl_played", "all"),
+                        pl_random: sf("pl_random", false),
                     }
                 },
                 prediction: flag("prediction"),
@@ -626,6 +629,7 @@ impl Ui {
             "pl_min_sr": d.std.pl_min_sr,
             "pl_max_sr": d.std.pl_max_sr,
             "pl_played": d.std.pl_played,
+            "pl_random": d.std.pl_random,
         });
         v["by_count"] = json!(self.by_count); // past json!'s recursion limit
         v["skill_by_count"] = json!(self.skill_by_count);
