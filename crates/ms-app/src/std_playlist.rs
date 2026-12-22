@@ -1,17 +1,134 @@
-//! Isolated osu!standard playlist store & view.
-//! Stored in `<cache>/std_playlist.json` so standard maps never pollute mania's recommender DB.
+//! Isolated osu!standard playlist & score history backed by SQLite (`<cache>/std.db`).
+//! Kept in its own database so standard maps/scores never pollute mania's recommender DB.
 use crate::app::App;
 use crate::fmt;
 use crate::theme::{self, px, ACCENT, DIM, TEXT};
 use eframe::egui::{self, Align, Color32, Layout, RichText, ScrollArea, Sense, Stroke};
 use ms_std::StdReport;
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-const FILE_NAME: &str = "std_playlist.json";
-const HISTORY_FILE_NAME: &str = "std_history.json";
+const DB_NAME: &str = "std.db";
+const LEGACY_PLAYLIST_JSON: &str = "std_playlist.json";
+const LEGACY_HISTORY_JSON: &str = "std_history.json";
 const HISTORY_LIMIT: usize = 500;
 const MAX_SHOWN: usize = 25;
+
+fn db_path() -> PathBuf {
+    ms_data::paths::cache().join(DB_NAME)
+}
+
+fn open_std_db() -> rusqlite::Result<Connection> {
+    let p = db_path();
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let conn = Connection::open(p)?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS std_maps (
+            path TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            artist TEXT NOT NULL,
+            version TEXT NOT NULL,
+            creator TEXT NOT NULL,
+            bid INTEGER,
+            rate REAL NOT NULL,
+            mods TEXT NOT NULL,
+            stars REAL NOT NULL,
+            ar REAL NOT NULL,
+            cs REAL NOT NULL,
+            od REAL NOT NULL,
+            bpm_main REAL NOT NULL,
+            drain_secs REAL NOT NULL,
+            aim_share REAL NOT NULL,
+            ss_pp REAL NOT NULL,
+            primary_skill TEXT NOT NULL,
+            skills_json TEXT NOT NULL,
+            mod_ss_pp_json TEXT NOT NULL,
+            added_at INTEGER NOT NULL,
+            snoozed_until INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_std_maps_stars ON std_maps(stars);
+        CREATE INDEX IF NOT EXISTS idx_std_maps_skill ON std_maps(primary_skill);
+        CREATE INDEX IF NOT EXISTS idx_std_maps_ss_pp ON std_maps(ss_pp);
+        CREATE TABLE IF NOT EXISTS std_scores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            path TEXT NOT NULL,
+            rank TEXT NOT NULL,
+            mods TEXT NOT NULL,
+            accuracy REAL NOT NULL,
+            combo INTEGER NOT NULL,
+            max_combo INTEGER NOT NULL,
+            n_miss INTEGER NOT NULL,
+            pp REAL,
+            fc_pp REAL,
+            ur REAL,
+            played_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_std_scores_path ON std_scores(path);
+        CREATE INDEX IF NOT EXISTS idx_std_scores_played ON std_scores(played_at);",
+    )?;
+    Ok(conn)
+}
+
+fn upsert_map(conn: &Connection, e: &StdPlaylistEntry) -> rusqlite::Result<()> {
+    let skills_json = serde_json::to_string(&e.skills).unwrap_or_else(|_| "[]".to_string());
+    let mod_pp_json = serde_json::to_string(&e.mod_ss_pp).unwrap_or_else(|_| "[]".to_string());
+    conn.execute(
+        "INSERT OR REPLACE INTO std_maps (
+            path, title, artist, version, creator, bid, rate, mods, stars,
+            ar, cs, od, bpm_main, drain_secs, aim_share, ss_pp,
+            primary_skill, skills_json, mod_ss_pp_json, added_at, snoozed_until
+        ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
+        params![
+            e.path.to_string_lossy().as_ref(),
+            e.title,
+            e.artist,
+            e.version,
+            e.creator,
+            e.bid,
+            e.rate,
+            e.mods,
+            e.stars,
+            e.ar,
+            e.cs,
+            e.od,
+            e.bpm_main,
+            e.drain_secs,
+            e.aim_share,
+            e.ss_pp,
+            e.primary_skill,
+            skills_json,
+            mod_pp_json,
+            e.added_at,
+            e.snoozed_until,
+        ],
+    )?;
+    Ok(())
+}
+
+fn insert_score(conn: &Connection, r: &StdScoreRecord) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO std_scores (
+            path, rank, mods, accuracy, combo, max_combo, n_miss, pp, fc_pp, ur, played_at
+        ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        params![
+            r.path.to_string_lossy().as_ref(),
+            r.rank,
+            r.mods,
+            r.accuracy,
+            r.combo,
+            r.max_combo,
+            r.n_miss,
+            r.pp,
+            r.fc_pp,
+            r.ur,
+            r.played_at,
+        ],
+    )?;
+    Ok(())
+}
 const SKILL_FILTERS: &[&str] = &[
     "All",
     "Aim / Jump",
@@ -178,16 +295,46 @@ pub struct StdHistory {
     pub session_best_pp: Option<f64>,
 }
 
-fn history_path() -> PathBuf {
-    ms_data::paths::cache().join(HISTORY_FILE_NAME)
-}
-
 impl StdHistory {
     pub fn load() -> Self {
-        let records: Vec<StdScoreRecord> = std::fs::read_to_string(history_path())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let mut records = Vec::new();
+        if let Ok(conn) = open_std_db() {
+            let existing: i64 = conn
+                .query_row("SELECT COUNT(*) FROM std_scores", [], |r| r.get(0))
+                .unwrap_or(0);
+            if existing == 0 {
+                let legacy = ms_data::paths::cache().join(LEGACY_HISTORY_JSON);
+                if let Ok(raw) = std::fs::read_to_string(&legacy) {
+                    if let Ok(old) = serde_json::from_str::<Vec<StdScoreRecord>>(&raw) {
+                        for r in &old {
+                            let _ = insert_score(&conn, r);
+                        }
+                    }
+                }
+            }
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT path, rank, mods, accuracy, combo, max_combo, n_miss, pp, fc_pp, ur, played_at
+                 FROM (SELECT * FROM std_scores ORDER BY id DESC LIMIT ?1) ORDER BY id ASC",
+            ) {
+                if let Ok(rows) = stmt.query_map(params![HISTORY_LIMIT as i64], |r| {
+                    Ok(StdScoreRecord {
+                        path: PathBuf::from(r.get::<_, String>(0)?),
+                        rank: r.get(1)?,
+                        mods: r.get(2)?,
+                        accuracy: r.get(3)?,
+                        combo: r.get(4)?,
+                        max_combo: r.get(5)?,
+                        n_miss: r.get(6)?,
+                        pp: r.get(7)?,
+                        fc_pp: r.get(8)?,
+                        ur: r.get(9)?,
+                        played_at: r.get(10)?,
+                    })
+                }) {
+                    records = rows.flatten().collect();
+                }
+            }
+        }
         Self { records, session_plays: 0, session_best_pp: None }
     }
 
@@ -198,7 +345,7 @@ impl StdHistory {
         if let Some(v) = pp {
             self.session_best_pp = Some(self.session_best_pp.map_or(v, |cur| cur.max(v)));
         }
-        self.records.push(StdScoreRecord {
+        let rec = StdScoreRecord {
             path: res.path.clone(),
             rank: res.rank.clone(),
             mods: res.mods.clone(),
@@ -210,17 +357,14 @@ impl StdHistory {
             fc_pp,
             ur: res.ur,
             played_at: ms_data::store::now() as i64,
-        });
+        };
+        if let Ok(conn) = open_std_db() {
+            let _ = insert_score(&conn, &rec);
+        }
+        self.records.push(rec);
         if self.records.len() > HISTORY_LIMIT {
             let excess = self.records.len() - HISTORY_LIMIT;
             self.records.drain(0..excess);
-        }
-        let p = history_path();
-        if let Some(parent) = p.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&self.records) {
-            let _ = std::fs::write(&p, json);
         }
     }
 
@@ -288,16 +432,63 @@ impl Default for StdPlaylist {
     }
 }
 
-fn store_path() -> PathBuf {
-    ms_data::paths::cache().join(FILE_NAME)
-}
-
 impl StdPlaylist {
     pub fn load() -> Self {
-        let entries: Vec<StdPlaylistEntry> = std::fs::read_to_string(store_path())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let mut entries = Vec::new();
+        if let Ok(conn) = open_std_db() {
+            let existing: i64 = conn
+                .query_row("SELECT COUNT(*) FROM std_maps", [], |r| r.get(0))
+                .unwrap_or(0);
+            if existing == 0 {
+                let legacy = ms_data::paths::cache().join(LEGACY_PLAYLIST_JSON);
+                if let Ok(raw) = std::fs::read_to_string(&legacy) {
+                    if let Ok(old) = serde_json::from_str::<Vec<StdPlaylistEntry>>(&raw) {
+                        if let Ok(tx) = conn.unchecked_transaction() {
+                            for e in &old {
+                                let _ = upsert_map(&tx, e);
+                            }
+                            let _ = tx.commit();
+                        }
+                    }
+                }
+            }
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT path, title, artist, version, creator, bid, rate, mods, stars,
+                        ar, cs, od, bpm_main, drain_secs, aim_share, ss_pp,
+                        primary_skill, skills_json, mod_ss_pp_json, added_at, snoozed_until
+                 FROM std_maps ORDER BY added_at DESC",
+            ) {
+                if let Ok(rows) = stmt.query_map([], |r| {
+                    let skills_s: String = r.get(17)?;
+                    let mod_pp_s: String = r.get(18)?;
+                    Ok(StdPlaylistEntry {
+                        path: PathBuf::from(r.get::<_, String>(0)?),
+                        title: r.get(1)?,
+                        artist: r.get(2)?,
+                        version: r.get(3)?,
+                        creator: r.get(4)?,
+                        bid: r.get(5)?,
+                        rate: r.get(6)?,
+                        mods: r.get(7)?,
+                        stars: r.get(8)?,
+                        ar: r.get(9)?,
+                        cs: r.get(10)?,
+                        od: r.get(11)?,
+                        bpm_main: r.get(12)?,
+                        drain_secs: r.get(13)?,
+                        aim_share: r.get(14)?,
+                        ss_pp: r.get(15)?,
+                        primary_skill: r.get(16)?,
+                        skills: serde_json::from_str(&skills_s).unwrap_or_default(),
+                        mod_ss_pp: serde_json::from_str(&mod_pp_s).unwrap_or_default(),
+                        added_at: r.get(19)?,
+                        snoozed_until: r.get(20)?,
+                    })
+                }) {
+                    entries = rows.flatten().collect();
+                }
+            }
+        }
         Self {
             entries,
             tab: StdTab::Pp,
@@ -379,15 +570,15 @@ impl StdPlaylist {
         if !self.dirty {
             return;
         }
-        let p = store_path();
-        if let Some(parent) = p.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&self.entries) {
-            if std::fs::write(&p, json).is_ok() {
-                self.dirty = false;
+        if let Ok(conn) = open_std_db() {
+            if let Ok(tx) = conn.unchecked_transaction() {
+                for e in &self.entries {
+                    let _ = upsert_map(&tx, e);
+                }
+                let _ = tx.commit();
             }
         }
+        self.dirty = false;
     }
 
     /// Insert or update an entry for `(path, mods, rate)`. Returns true if changed.
@@ -399,15 +590,21 @@ impl StdPlaylist {
                 && (existing.stars - next.stars).abs() < 1e-3
             {
                 existing.added_at = next.added_at;
-                self.dirty = true;
+                if let Ok(conn) = open_std_db() {
+                    let _ = conn.execute(
+                        "UPDATE std_maps SET added_at=?1 WHERE path=?2",
+                        params![existing.added_at, existing.path.to_string_lossy().as_ref()],
+                    );
+                }
                 return false;
             }
-            *existing = next;
+            *existing = next.clone();
         } else {
-            self.entries.push(next);
+            self.entries.push(next.clone());
         }
-        self.dirty = true;
-        self.save_if_dirty();
+        if let Ok(conn) = open_std_db() {
+            let _ = upsert_map(&conn, &next);
+        }
         true
     }
 
@@ -415,8 +612,12 @@ impl StdPlaylist {
         let before = self.entries.len();
         self.entries.retain(|e| &e.path != path);
         if self.entries.len() != before {
-            self.dirty = true;
-            self.save_if_dirty();
+            if let Ok(conn) = open_std_db() {
+                let _ = conn.execute(
+                    "DELETE FROM std_maps WHERE path=?1",
+                    params![path.to_string_lossy().as_ref()],
+                );
+            }
         }
     }
 
@@ -484,8 +685,12 @@ impl StdPlaylist {
     pub fn snooze_12h(&mut self, path: &PathBuf) {
         if let Some(e) = self.entries.iter_mut().find(|e| &e.path == path) {
             e.snoozed_until = ms_data::store::now() as i64 + 12 * 3600;
-            self.dirty = true;
-            self.save_if_dirty();
+            if let Ok(conn) = open_std_db() {
+                let _ = conn.execute(
+                    "UPDATE std_maps SET snoozed_until=?1 WHERE path=?2",
+                    params![e.snoozed_until, e.path.to_string_lossy().as_ref()],
+                );
+            }
         }
     }
 
