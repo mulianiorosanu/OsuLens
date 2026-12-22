@@ -274,7 +274,7 @@ fn the_main_window_shows_the_analysis_bar_in_its_status_row_until_the_library_is
     let analysis = crate::viewer::Analysis {
         path: "x.osu".into(), rate: 1., mods: String::new(), keys: 7, title: "Black Lotus".into(), artist: "wa.".into(), version: "Another".into(), creator: "Blocko".into(),
         overall: 7.05, press: 7.05, notes: 2400, ln_notes: 0., nps: Some(28.1), span: Some((0., 105_000.)), timeline: (0..60).map(|i| 4. + (i as f64 / 6.).sin()).collect(),
-        entries: Vec::new(), tags: Vec::new(), also: Vec::new(), bars: Vec::new(), peak_nps: None, bid: None, names: Vec::new(), tech: Vec::new(), dan_vibro: Default::default(), dan_mix: Vec::new(), o2jam: None, dan_course: false, course: None, osu_stars: None, dan_report: None,
+        entries: Vec::new(), tags: Vec::new(), also: Vec::new(), bars: Vec::new(), peak_nps: None, bid: None, names: Vec::new(), tech: Vec::new(), dan_vibro: Default::default(), dan_mix: Vec::new(), o2jam: None, dan_course: false, course: None, osu_stars: None, dan_report: None, dan_7k: None, ln_curve: Vec::new(), jack_curve: Vec::new(), std_report: None,
     };
     a.shown = Some(crate::app::Selected { path: "x.osu".into(), rate: 1., mods: String::new(), result: Ok(std::sync::Arc::new(analysis)) });
     a.on_rec(Out::Status { text: "Analysing maps · 104,075 / 104,226".into(), progress: Some((104_075, 104_226)), blocking: false, learning: None, job: ms_rec::worker::Job::CarryRest });
@@ -313,7 +313,7 @@ fn the_difficulty_row_stays_one_row_and_runs_under_the_mod_pill() {
         let analysis = crate::viewer::Analysis {
             path: "x.osu".into(), rate: 1.01, mods: String::new(), keys: 4, title: "4k Speed Training Pack Vol.6".into(), artist: "Various Artists".into(), version: version.into(), creator: "Trixta".into(),
             overall: 7.05, press: 7.05, notes: 2400, ln_notes: 0., nps: Some(28.1), span: Some((0., 105_000.)), timeline: (0..60).map(|i| 4. + (i as f64 / 6.).sin()).collect(),
-            entries: Vec::new(), tags: Vec::new(), also: Vec::new(), bars: Vec::new(), peak_nps: None, bid: None, names: Vec::new(), tech: Vec::new(), dan_vibro: Default::default(), dan_mix: Vec::new(), o2jam: None, dan_course: false, course: None,
+            entries: Vec::new(), tags: Vec::new(), also: Vec::new(), bars: Vec::new(), peak_nps: None, bid: None, names: Vec::new(), tech: Vec::new(), dan_vibro: Default::default(), dan_mix: Vec::new(), o2jam: None, dan_course: false, course: None, osu_stars: None, dan_report: None, dan_7k: None, ln_curve: Vec::new(), jack_curve: Vec::new(), std_report: None,
         };
         a.shown = Some(crate::app::Selected { path: "x.osu".into(), rate: 1.01, mods: String::new(), result: Ok(std::sync::Arc::new(analysis)) });
         a.obs.mods = Some(vec![serde_json::json!({"acronym": "DT", "settings": {"speed_change": 1.01}})]);
@@ -803,7 +803,7 @@ fn a_card_row_carries_its_modifier_tags_beside_the_name() {
         path: "x.osu".into(), rate: 1., mods: String::new(), keys: 7, title: "Cyber Shaman".into(), artist: "Cosmo".into(), version: "Local difficulty".into(), creator: "someone".into(),
         overall: 6.1, press: 4.5, notes: 2400, ln_notes: 900., nps: Some(14.2), span: Some((0., 150_000.)), timeline: (0..60).map(|i| 4. + (i as f64 / 6.).sin()).collect(),
         entries: vec![entry("LN Release", 6.0, &["Tech"]), entry("Stream", 5.6, &["Stamina"]), entry("Chordjack", 4.9, &[])], tags: Vec::new(), also: Vec::new(), bars: Vec::new(),
-        peak_nps: None, bid: None, names: Vec::new(), tech: Vec::new(), dan_vibro: Default::default(), dan_mix: Vec::new(), o2jam: Some(84.4), dan_course: false, course: None, osu_stars: None, dan_report: None,
+        peak_nps: None, bid: None, names: Vec::new(), tech: Vec::new(), dan_vibro: Default::default(), dan_mix: Vec::new(), o2jam: Some(84.4), dan_course: false, course: None, osu_stars: None, dan_report: None, dan_7k: None, ln_curve: Vec::new(), jack_curve: Vec::new(), std_report: None,
     };
     a.s.display.o2jam = true;
     a.shown = Some(crate::app::Selected { path: "x.osu".into(), rate: 1., mods: String::new(), result: Ok(std::sync::Arc::new(analysis)) });
@@ -816,7 +816,7 @@ fn a_card_row_carries_its_modifier_tags_beside_the_name() {
         path: "x.osu".into(), rate: 1., mods: String::new(), keys: 7, title: "Cyber Shaman".into(), artist: "Cosmo".into(), version: "Local difficulty".into(), creator: "someone".into(),
         overall: 6.1, press: 6.1, notes: 2400, ln_notes: 0., nps: Some(14.2), span: Some((0., 150_000.)), timeline: Vec::new(),
         entries: vec![entry("Stream", 5.6, &["Stamina"])], tags: Vec::new(), also: Vec::new(), bars: Vec::new(),
-        peak_nps: None, bid: None, names: Vec::new(), tech: Vec::new(), dan_vibro: Default::default(), dan_mix: Vec::new(), o2jam: Some(84.4), dan_course: false, course: None, osu_stars: None, dan_report: None,
+        peak_nps: None, bid: None, names: Vec::new(), tech: Vec::new(), dan_vibro: Default::default(), dan_mix: Vec::new(), o2jam: Some(84.4), dan_course: false, course: None, osu_stars: None, dan_report: None, dan_7k: None, ln_curve: Vec::new(), jack_curve: Vec::new(), std_report: None,
     };
     assert_eq!(rice.o2jam_shown(), None);
     h.get_by_label_contains("Tech LN Release"); // Tech before the name (user 2026-11-12); the second row is one painted galley, seen in the screenshot
@@ -876,7 +876,7 @@ fn closing_details_returns_the_window_to_its_compact_size() {
     let analysis = crate::viewer::Analysis {
         path: "x.osu".into(), rate: 1., mods: String::new(), keys: 7, title: "T".into(), artist: "A".into(), version: "V".into(), creator: "C".into(),
         overall: 5., press: 5., notes: 2400, ln_notes: 0., nps: Some(20.), span: Some((0., 105_000.)), timeline: vec![4.; 60],
-        entries: Vec::new(), tags: Vec::new(), also: Vec::new(), bars: (0..4).map(|i| (format!("s{i}"), format!("S{i}"), 0.5)).collect(), peak_nps: None, bid: None, names: Vec::new(), tech: Vec::new(), dan_vibro: Default::default(), dan_mix: Vec::new(), o2jam: None, dan_course: false, course: None, osu_stars: None, dan_report: None,
+        entries: Vec::new(), tags: Vec::new(), also: Vec::new(), bars: (0..4).map(|i| (format!("s{i}"), format!("S{i}"), 0.5)).collect(), peak_nps: None, bid: None, names: Vec::new(), tech: Vec::new(), dan_vibro: Default::default(), dan_mix: Vec::new(), o2jam: None, dan_course: false, course: None, osu_stars: None, dan_report: None, dan_7k: None, ln_curve: Vec::new(), jack_curve: Vec::new(), std_report: None,
     };
     a.shown = Some(crate::app::Selected { path: "x.osu".into(), rate: 1., mods: String::new(), result: Ok(std::sync::Arc::new(analysis)) });
     let mut h = Harness::builder().with_size(egui::vec2(430., 240.)).allow_missing_glyphs().with_context_setup(crate::theme::apply).build_ui_state(|ui, a: &mut App| {
@@ -917,7 +917,7 @@ fn the_windows_for_a_look() {
         overall: 8.4, press: 8.4, notes: 2400, ln_notes: 900., nps: Some(31.1), span: Some((0., 308_000.)), timeline: (0..160).map(|i| 4. + 2. * (i as f64 / 9.).sin() + (i as f64 / 2.3).cos()).collect(),
         entries: vec![entry("Stream", 8.7, &[]), entry("Chordstream", 7.9, &["Stamina"]), entry("LN", 6.7, &[])], tags: Vec::new(), also: Vec::new(),
         bars: [("Stream", 8.74), ("Chordstream", 7.88), ("Bracket", 4.55), ("Jacks", 1.5), ("LN General", 6.75), ("Stamina", 9.9)].iter().map(|(n, v)| (n.to_lowercase(), n.to_string(), *v)).collect(),
-        peak_nps: None, bid: None, names: Vec::new(), tech: Vec::new(), dan_vibro: Default::default(), dan_mix: Vec::new(), o2jam: None, dan_course: false, course: None, osu_stars: None, dan_report: None,
+        peak_nps: None, bid: None, names: Vec::new(), tech: Vec::new(), dan_vibro: Default::default(), dan_mix: Vec::new(), o2jam: None, dan_course: false, course: None, osu_stars: None, dan_report: None, dan_7k: None, ln_curve: Vec::new(), jack_curve: Vec::new(), std_report: None,
     });
     let make = |details: bool, settings: bool, web: bool| {
         let ctx = egui::Context::default();
