@@ -212,6 +212,43 @@ impl StdHistory {
         let avg_ur = (!ur_vals.is_empty()).then(|| ur_vals.iter().sum::<f64>() / ur_vals.len() as f64);
         (n, best_pp, avg_acc, avg_ur)
     }
+
+    pub fn best_for(&self, path: &PathBuf) -> Option<&StdScoreRecord> {
+        self.records
+            .iter()
+            .filter(|r| &r.path == path)
+            .max_by(|a, b| {
+                a.pp.unwrap_or(-1.0)
+                    .total_cmp(&b.pp.unwrap_or(-1.0))
+                    .then_with(|| a.accuracy.total_cmp(&b.accuracy))
+            })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PlayedFilter {
+    #[default]
+    All,
+    Unplayed,
+    Played,
+}
+
+impl PlayedFilter {
+    pub fn label(self) -> &'static str {
+        match self {
+            PlayedFilter::All => "All",
+            PlayedFilter::Unplayed => "Unplayed",
+            PlayedFilter::Played => "Played",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            PlayedFilter::All => PlayedFilter::Unplayed,
+            PlayedFilter::Unplayed => PlayedFilter::Played,
+            PlayedFilter::Played => PlayedFilter::All,
+        }
+    }
 }
 
 pub struct StdPlaylist {
@@ -221,6 +258,7 @@ pub struct StdPlaylist {
     pub min_sr: f64,
     pub max_sr: f64,
     pub sort: StdSort,
+    pub played_filter: PlayedFilter,
     pub last_picked: Option<PathBuf>,
     pub show_snoozed: bool,
     pub scanning: bool,
@@ -251,6 +289,7 @@ impl StdPlaylist {
             min_sr: 0.0,
             max_sr: 12.0,
             sort: StdSort::Recent,
+            played_filter: PlayedFilter::All,
             last_picked: None,
             show_snoozed: false,
             scanning: false,
@@ -461,6 +500,14 @@ impl App {
             {
                 self.std_playlist.sort = self.std_playlist.sort.next();
             }
+            let pf = self.std_playlist.played_filter;
+            if ui
+                .add(theme::Btn::new(pf.label()).selected(pf != PlayedFilter::All))
+                .on_hover_text("Filter by played status (All / Unplayed / Played)")
+                .clicked()
+            {
+                self.std_playlist.played_filter = pf.next();
+            }
             ui.checkbox(&mut self.std_playlist.show_snoozed, "Snoozed");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let count = self.std_playlist.filtered_indices().len();
@@ -565,7 +612,19 @@ impl App {
                 });
             ui.add_space(px(3.));
         }
-        let indices = self.std_playlist.filtered_indices();
+        let indices: Vec<usize> = self
+            .std_playlist
+            .filtered_indices()
+            .into_iter()
+            .filter(|&i| {
+                let played = self.std_history.best_for(&self.std_playlist.entries[i].path).is_some();
+                match self.std_playlist.played_filter {
+                    PlayedFilter::All => true,
+                    PlayedFilter::Played => played,
+                    PlayedFilter::Unplayed => !played,
+                }
+            })
+            .collect();
         if self.std_playlist.entries.is_empty() {
             theme::card(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = px(4.);
@@ -643,6 +702,13 @@ impl App {
                                 }
                                 if !e.mods.is_empty() {
                                     ui.label(RichText::new(&e.mods).color(ACCENT).size(theme::small()));
+                                }
+                                if let Some(pb) = self.std_history.best_for(&e.path) {
+                                    let pb_txt = match pb.pp {
+                                        Some(pp) => format!("PB {} {:.1}% {:.0}pp", pb.rank, pb.accuracy, pp),
+                                        None => format!("PB {} {:.1}%", pb.rank, pb.accuracy),
+                                    };
+                                    ui.label(RichText::new(pb_txt).color(Color32::from_rgb(0x4a, 0xde, 0x80)).size(theme::small() * 0.9));
                                 }
                             });
                         });
