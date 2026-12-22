@@ -86,13 +86,31 @@ impl App {
             ui.spacing_mut().item_spacing.y = px(3.);
             ui.set_width(ui.available_width());
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                // Mode badge + mod pills.
+                // Mode badge + optional preview indicator + mod pills.
                 let badge = RichText::new("osu!").color(Color32::from_rgb(0x11, 0x13, 0x18)).strong().size(theme::small());
                 egui::Frame::new()
                     .fill(AIM_COLOR)
                     .corner_radius(px(4.))
                     .inner_margin(egui::Margin::symmetric(px(5.) as i8, px(1.) as i8))
                     .show(ui, |ui| ui.label(badge));
+                if let Some(pr) = self.preview_rate {
+                    let preview_btn = ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(format!("PREVIEW {pr:.2}x"))
+                                    .color(Color32::from_rgb(0x11, 0x13, 0x18))
+                                    .strong()
+                                    .size(theme::small() * 0.9),
+                            )
+                            .fill(FL_COLOR)
+                            .corner_radius(px(4.)),
+                        )
+                        .on_hover_text("Scouting a preview rate (click to return to live osu! rate)");
+                    if preview_btn.clicked() {
+                        self.preview_rate = None;
+                        self.refresh();
+                    }
+                }
                 self.mod_pills(ui);
                 let pills = ui.min_rect().bottom();
                 let full = ui.available_width();
