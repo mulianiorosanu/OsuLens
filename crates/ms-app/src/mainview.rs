@@ -636,7 +636,9 @@ impl App {
             }
         }
         ui.spacing_mut().item_spacing.y = px(2.);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = px(4.);
+            ui.spacing_mut().item_spacing.y = px(3.);
             if ui.add(theme::Btn::new("☰  Playlist").selected(self.s.recs_open)).on_hover_text("Show or hide the playlist window (Next, Skip, Tracking, PP/NPS/Skills lists)").clicked() {
                 self.s.recs_open = !self.s.recs_open;
                 self.request_save();
@@ -714,21 +716,18 @@ impl App {
             }
             // One-click shortcuts for the selected map (folder on stable, beatmap page on web).
             if let Some(a) = self.analysis().cloned() {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = px(3.);
-                    if let Some(bid) = a.bid {
-                        if ui.add(theme::Btn::new("↗")).on_hover_text(crate::app::BEATMAP_PAGE_TIP).clicked() {
-                            ms_rec::navigation::open_beatmap_page(bid, &self.units.client);
+                if self.units.client.starts_with("stable") {
+                    if ui.add(theme::Btn::new("📁")).on_hover_text("Open the map's set folder in Songs").clicked() {
+                        if let Some(dir) = a.path.parent() {
+                            open_external(&dir.to_string_lossy());
                         }
                     }
-                    if self.units.client.starts_with("stable") {
-                        if ui.add(theme::Btn::new("📁")).on_hover_text("Open the map's set folder in Songs").clicked() {
-                            if let Some(dir) = a.path.parent() {
-                                open_external(&dir.to_string_lossy());
-                            }
-                        }
+                }
+                if let Some(bid) = a.bid {
+                    if ui.add(theme::Btn::new("↗")).on_hover_text(crate::app::BEATMAP_PAGE_TIP).clicked() {
+                        ms_rec::navigation::open_beatmap_page(bid, &self.units.client);
                     }
-                });
+                }
             }
         });
         ui.add_space(theme::px(4.));
@@ -736,7 +735,9 @@ impl App {
         let d = self.s.display.clone();
         let foot = if d.status { px(22.) } else { 0. };
         let rows = analysis.as_ref().map_or(0, |a| shown_bars(a).count()) as f32;
-        let show_dan = d.dan_estimates && analysis.as_ref().is_some_and(|a| a.dan_report.is_some() || a.dan_7k.is_some());
+        let show_dan = d.dan_estimates
+            && self.game_mode_filter != crate::app::GameModeFilter::Standard
+            && analysis.as_ref().is_some_and(|a| a.std_report.is_none() && (a.dan_report.is_some() || a.dan_7k.is_some()));
         let dan_base = if self.dan_card_h > 0. { self.dan_card_h } else { DAN_CARD_H };
         let dan_height = if show_dan { px(dan_base) + px(CARD_GAP) } else { 0. };
         let detail_height = if self.s.details { rows * px(BAR_ROW) + px(CARD_PAD) + px(CARD_GAP) } else { 0. };
@@ -756,8 +757,10 @@ impl App {
         if (extra_base - prev_base).abs() > 0.5 {
             (self.extra, self.extra_scale) = (extra, theme::scale());
             let (w, h) = self.s.win;
-            self.resized = Some((w, h + extra));
-            crate::resize::inner(ui.ctx(), "OsuLens", Vec2::new(w, h + extra));
+            let max_h = ui.ctx().input(|i| i.viewport().monitor_size.map_or(860., |m| (m.y * 0.90).max(520.)));
+            let target_h = (h + extra).min(max_h);
+            self.resized = Some((w, target_h));
+            crate::resize::inner(ui.ctx(), "OsuLens", Vec2::new(w, target_h));
         } else {
             (self.extra, self.extra_scale) = (extra, theme::scale());
         }

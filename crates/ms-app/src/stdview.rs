@@ -4,7 +4,7 @@ use crate::fmt;
 use crate::theme::{self, px, ACCENT, DIM, TEXT};
 use crate::viewer::Analysis;
 use eframe::egui::{
-    self, Align, Color32, FontId, Layout, RichText, Sense, Shape, Stroke, Ui, Vec2,
+    self, Align, Color32, FontId, Layout, RichText, ScrollArea, Sense, Shape, Stroke, Ui, Vec2,
 };
 use ms_std::StdReport;
 use std::sync::Arc;
@@ -18,49 +18,59 @@ impl App {
     pub fn std_main_ui(&mut self, ui: &mut Ui, a: &Arc<Analysis>, rep: &Arc<StdReport>, foot: f32) {
         ui.spacing_mut().item_spacing.y = px(CARD_GAP);
 
-        // Title card with background art scrim (reuses the mania title card).
-        self.std_title_card(ui, a, rep);
+        ScrollArea::vertical()
+            .id_salt("std-main-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = px(CARD_GAP);
+                // Title card with background art scrim (reuses the mania title card).
+                self.std_title_card(ui, a, rep);
 
-        // Hero rating + effective stats + strain timeline card.
-        let hero = theme::card(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = px(4.);
-            self.std_head(ui, rep);
-            self.std_stats_row(ui, rep);
+                // Hero rating + effective stats + strain timeline card.
+                let hero = theme::card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = px(4.);
+                    self.std_head(ui, rep);
+                    self.std_stats_row(ui, rep);
 
-            if !self.s.display.std.compact && self.s.display.timeline && !rep.timeline.is_empty() {
-                let reserved = foot + px(165.);
-                let height = (ui.available_height() - reserved).clamp(px(48.), px(120.));
-                self.std_timeline(ui, rep, height);
-            }
-        });
-        let mut changed = false;
-        hero.response.context_menu(|ui| {
-            changed |= ui.checkbox(&mut self.s.display.std.compact, "Compact mode (OBS)").changed();
-            ui.separator();
-            changed |= ui.checkbox(&mut self.s.display.timeline, "Strain timeline").changed();
-            changed |= ui.checkbox(&mut self.s.display.std.show_breakdown, "Difficulty Breakdown").changed();
-            changed |= ui.checkbox(&mut self.s.display.std.show_pp, "FC PP Milestones").changed();
-        });
-        if changed {
-            self.request_save();
-        }
+                    if !self.s.display.std.compact && self.s.display.timeline && !rep.timeline.is_empty() {
+                        let reserved = foot
+                            + if self.s.display.std.show_breakdown { px(118.) } else { 0. }
+                            + if self.s.display.std.show_pp { px(88.) } else { 0. }
+                            + if self.std_result.as_ref().is_some_and(|r| r.path == a.path) { px(88.) } else { 0. };
+                        let height = (ui.available_height() - reserved).clamp(px(52.), px(120.));
+                        self.std_timeline(ui, rep, height);
+                    }
+                });
+                let mut changed = false;
+                hero.response.context_menu(|ui| {
+                    changed |= ui.checkbox(&mut self.s.display.std.compact, "Compact mode (OBS)").changed();
+                    ui.separator();
+                    changed |= ui.checkbox(&mut self.s.display.timeline, "Strain timeline").changed();
+                    changed |= ui.checkbox(&mut self.s.display.std.show_breakdown, "Difficulty Breakdown").changed();
+                    changed |= ui.checkbox(&mut self.s.display.std.show_pp, "FC PP Milestones").changed();
+                });
+                if changed {
+                    self.request_save();
+                }
 
-        if !self.s.display.std.compact {
-            // Difficulty breakdown & skillset chips card.
-            if self.s.display.std.show_breakdown {
-                self.std_breakdown_card(ui, rep);
-            }
+                if !self.s.display.std.compact {
+                    // Difficulty breakdown & skillset chips card.
+                    if self.s.display.std.show_breakdown {
+                        self.std_breakdown_card(ui, rep);
+                    }
 
-            // PP milestones card.
-            if self.s.display.std.show_pp {
-                self.std_pp_card(ui, rep);
-            }
-        }
+                    // PP milestones card.
+                    if self.s.display.std.show_pp {
+                        self.std_pp_card(ui, rep);
+                    }
+                }
 
-        // Post-play result card (when a standard play on this map has finished).
-        if let Some(res) = self.std_result.clone().filter(|r| r.path == a.path) {
-            self.std_result_card(ui, &res);
-        }
+                // Post-play result card (when a standard play on this map has finished).
+                if let Some(res) = self.std_result.clone().filter(|r| r.path == a.path) {
+                    self.std_result_card(ui, &res);
+                }
+            });
     }
 
     fn std_title_card(&mut self, ui: &mut Ui, a: &Arc<Analysis>, rep: &StdReport) {
@@ -354,6 +364,7 @@ impl App {
     fn std_breakdown_card(&mut self, ui: &mut Ui, rep: &StdReport) {
         let mut clicked_skill: Option<String> = None;
         theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = px(3.);
             ui.label(RichText::new("Difficulty Breakdown").strong().color(TEXT).size(theme::small()));
 
@@ -404,6 +415,7 @@ impl App {
             return;
         }
         theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = px(3.);
             ui.label(RichText::new("FC PP Milestones").strong().color(TEXT).size(theme::small()));
             ui.horizontal(|ui| {
@@ -445,6 +457,7 @@ impl App {
 
     fn std_result_card(&self, ui: &mut Ui, res: &crate::app::StdResult) {
         theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = px(3.);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Last Play").strong().color(TEXT).size(theme::small()));
