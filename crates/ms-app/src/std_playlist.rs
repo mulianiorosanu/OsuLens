@@ -761,7 +761,19 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let count = visible_for_pick.len();
                 let total = self.std_playlist.entries.len();
-                theme::dim_small(ui, format!("{count}/{total} maps"));
+                let now_s = ms_data::store::now() as i64;
+                let snoozed = self.std_playlist.entries.iter().filter(|e| e.snoozed_until > now_s).count();
+                let label = if count > MAX_SHOWN {
+                    format!("{count} matching · top {MAX_SHOWN}")
+                } else {
+                    format!("{count}/{total} maps")
+                };
+                let tip = if snoozed > 0 {
+                    format!("{count} matching of {total} indexed · {snoozed} snoozed")
+                } else {
+                    format!("{count} matching of {total} indexed")
+                };
+                theme::dim_small(ui, label).on_hover_text(tip);
             });
         });
         if self.std_playlist.scanning {
