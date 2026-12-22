@@ -56,7 +56,7 @@ impl Default for DanDisplay {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-/// Visibility and curve-layer toggles for the osu!standard view.
+/// Visibility, curve-layer, and playlist filter settings for osu!standard.
 pub struct StdDisplay {
     pub compact: bool,
     pub show_breakdown: bool,
@@ -64,6 +64,13 @@ pub struct StdDisplay {
     pub show_aim_curve: bool,
     pub show_speed_curve: bool,
     pub show_combined_curve: bool,
+    pub pl_tab: String,
+    pub pl_pp_mod: String,
+    pub pl_sort: String,
+    pub pl_skill: String,
+    pub pl_min_sr: f64,
+    pub pl_max_sr: f64,
+    pub pl_played: String,
 }
 
 impl Default for StdDisplay {
@@ -75,6 +82,13 @@ impl Default for StdDisplay {
             show_aim_curve: true,
             show_speed_curve: true,
             show_combined_curve: false,
+            pl_tab: "pp".to_string(),
+            pl_pp_mod: "NM".to_string(),
+            pl_sort: "recommended".to_string(),
+            pl_skill: "All".to_string(),
+            pl_min_sr: 0.0,
+            pl_max_sr: 12.0,
+            pl_played: "all".to_string(),
         }
     }
 }
@@ -519,6 +533,7 @@ impl Ui {
                 std: {
                     let sd = &d["std"];
                     let sf = |k: &str, def: bool| sd[k].as_bool().unwrap_or(def);
+                    let ss = |k: &str, def: &str| sd[k].as_str().unwrap_or(def).to_string();
                     StdDisplay {
                         compact: sf("compact", false),
                         show_breakdown: sf("show_breakdown", true),
@@ -526,6 +541,13 @@ impl Ui {
                         show_aim_curve: sf("show_aim_curve", true),
                         show_speed_curve: sf("show_speed_curve", true),
                         show_combined_curve: sf("show_combined_curve", false),
+                        pl_tab: ss("pl_tab", "pp"),
+                        pl_pp_mod: ss("pl_pp_mod", "NM"),
+                        pl_sort: ss("pl_sort", "recommended"),
+                        pl_skill: ss("pl_skill", "All"),
+                        pl_min_sr: sd["pl_min_sr"].as_f64().unwrap_or(0.0).clamp(0.0, 12.0),
+                        pl_max_sr: sd["pl_max_sr"].as_f64().unwrap_or(12.0).clamp(0.0, 12.0),
+                        pl_played: ss("pl_played", "all"),
                     }
                 },
                 prediction: flag("prediction"),
@@ -590,7 +612,21 @@ impl Ui {
                "recs_pos": self.recs_pos.map(|p| [p.0, p.1]), "pos": self.win_pos.map(|p| [p.0, p.1]), "recs_open": self.recs_open,
                "stats_keys": self.stats_keys.map_or(json!("all"), |k| json!(k)), "stats_expanded": self.expanded.iter().map(|(k, g)| format!("{k}:{g}")).collect::<Vec<_>>(), "chart_hints": self.chart_hints});
         v["display"]["dan"] = json!({"compact": d.dan.compact, "reform_isor": d.dan.reform_isor, "reform_legacy": d.dan.reform_legacy, "reform_minacalc": d.dan.reform_minacalc, "celestial_isor": d.dan.celestial_isor, "celestial_legacy": d.dan.celestial_legacy, "signicial": d.dan.signicial, "shoegazer": d.dan.shoegazer, "ln_course": d.dan.ln_course, "playlists": d.dan.playlists});
-        v["display"]["std"] = json!({"compact": d.std.compact, "show_breakdown": d.std.show_breakdown, "show_pp": d.std.show_pp, "show_aim_curve": d.std.show_aim_curve, "show_speed_curve": d.std.show_speed_curve, "show_combined_curve": d.std.show_combined_curve});
+        v["display"]["std"] = json!({
+            "compact": d.std.compact,
+            "show_breakdown": d.std.show_breakdown,
+            "show_pp": d.std.show_pp,
+            "show_aim_curve": d.std.show_aim_curve,
+            "show_speed_curve": d.std.show_speed_curve,
+            "show_combined_curve": d.std.show_combined_curve,
+            "pl_tab": d.std.pl_tab,
+            "pl_pp_mod": d.std.pl_pp_mod,
+            "pl_sort": d.std.pl_sort,
+            "pl_skill": d.std.pl_skill,
+            "pl_min_sr": d.std.pl_min_sr,
+            "pl_max_sr": d.std.pl_max_sr,
+            "pl_played": d.std.pl_played,
+        });
         v["by_count"] = json!(self.by_count); // past json!'s recursion limit
         v["skill_by_count"] = json!(self.skill_by_count);
         v["skill_on_top"] = json!(self.skill_on_top);

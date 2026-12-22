@@ -318,6 +318,63 @@ impl StdPlaylist {
         }
     }
 
+    pub fn apply_prefs(&mut self, p: &crate::settings::StdDisplay) {
+        self.tab = if p.pl_tab == "library" { StdTab::Library } else { StdTab::Pp };
+        self.pp_mod = p.pl_pp_mod.clone();
+        self.sort = match p.pl_sort.as_str() {
+            "recent" => StdSort::Recent,
+            "stars" => StdSort::Stars,
+            "bpm" => StdSort::Bpm,
+            "pp" => StdSort::Pp,
+            "title" => StdSort::Title,
+            _ => StdSort::Recommended,
+        };
+        self.skill = p.pl_skill.clone();
+        self.min_sr = p.pl_min_sr;
+        self.max_sr = p.pl_max_sr;
+        self.played_filter = match p.pl_played.as_str() {
+            "played" => PlayedFilter::Played,
+            "unplayed" => PlayedFilter::Unplayed,
+            _ => PlayedFilter::All,
+        };
+    }
+
+    pub fn write_prefs(&self, p: &mut crate::settings::StdDisplay) -> bool {
+        let tab = if self.tab == StdTab::Library { "library" } else { "pp" }.to_string();
+        let sort = match self.sort {
+            StdSort::Recommended => "recommended",
+            StdSort::Recent => "recent",
+            StdSort::Stars => "stars",
+            StdSort::Bpm => "bpm",
+            StdSort::Pp => "pp",
+            StdSort::Title => "title",
+        }
+        .to_string();
+        let played = match self.played_filter {
+            PlayedFilter::All => "all",
+            PlayedFilter::Played => "played",
+            PlayedFilter::Unplayed => "unplayed",
+        }
+        .to_string();
+        let changed = p.pl_tab != tab
+            || p.pl_pp_mod != self.pp_mod
+            || p.pl_sort != sort
+            || p.pl_skill != self.skill
+            || (p.pl_min_sr - self.min_sr).abs() > 1e-3
+            || (p.pl_max_sr - self.max_sr).abs() > 1e-3
+            || p.pl_played != played;
+        if changed {
+            p.pl_tab = tab;
+            p.pl_pp_mod = self.pp_mod.clone();
+            p.pl_sort = sort;
+            p.pl_skill = self.skill.clone();
+            p.pl_min_sr = self.min_sr;
+            p.pl_max_sr = self.max_sr;
+            p.pl_played = played;
+        }
+        changed
+    }
+
     pub fn save_if_dirty(&mut self) {
         if !self.dirty {
             return;
@@ -984,6 +1041,9 @@ impl App {
 
         if start_scan {
             self.start_std_scan();
+        }
+        if self.std_playlist.write_prefs(&mut self.s.display.std) {
+            self.request_save();
         }
         if let Some(p) = to_snooze {
             self.std_playlist.snooze_12h(&p);
