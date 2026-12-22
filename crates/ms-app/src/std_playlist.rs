@@ -76,6 +76,8 @@ pub struct StdPlaylistEntry {
     pub primary_skill: String,
     pub skills: Vec<String>,
     pub added_at: i64,
+    #[serde(default)]
+    pub snoozed_until: i64,
 }
 
 impl StdPlaylistEntry {
@@ -101,6 +103,7 @@ impl StdPlaylistEntry {
             primary_skill: rep.primary_skill.clone(),
             skills: rep.skills.iter().map(|s| s.label.clone()).collect(),
             added_at: ms_data::store::now() as i64,
+            snoozed_until: 0,
         }
     }
 
@@ -219,6 +222,9 @@ pub struct StdPlaylist {
     pub max_sr: f64,
     pub sort: StdSort,
     pub last_picked: Option<PathBuf>,
+    pub show_snoozed: bool,
+    pub scanning: bool,
+    pub scan_status: String,
     dirty: bool,
 }
 
@@ -246,6 +252,9 @@ impl StdPlaylist {
             max_sr: 12.0,
             sort: StdSort::Recent,
             last_picked: None,
+            show_snoozed: false,
+            scanning: false,
+            scan_status: String::new(),
             dirty: false,
         }
     }
@@ -297,11 +306,15 @@ impl StdPlaylist {
 
     pub fn filtered_indices(&self) -> Vec<usize> {
         let q = self.query.trim();
+        let now_s = ms_data::store::now() as i64;
         let mut idx: Vec<usize> = self
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| e.matches(q, &self.skill, self.min_sr, self.max_sr))
+            .filter(|(_, e)| {
+                (self.show_snoozed || e.snoozed_until <= now_s)
+                    && e.matches(q, &self.skill, self.min_sr, self.max_sr)
+            })
             .map(|(i, _)| i)
             .collect();
         match self.sort {
@@ -334,6 +347,41 @@ impl StdPlaylist {
         self.last_picked = Some(picked.path.clone());
         Some(picked)
     }
+
+    /// Pick a pseudo-random matching map (avoiding repeating `last_picked` when possible).
+    pub fn pick_random(&mut self) -> Option<StdPlaylistEntry> {
+        let filtered = self.filtered_indices();
+        if filtered.is_empty() {
+            return None;
+        }
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos() as usize);
+        let mut pos = nanos % filtered.len();
+        if filtered.len() > 1 && self.last_picked.as_ref() == Some(&self.entries[filtered[pos]].path) {
+            pos = (pos + 1) % filtered.len();
+        }
+        let picked = self.entries[filtered[pos]].clone();
+        self.last_picked = Some(picked.path.clone());
+        Some(picked)
+    }
+
+    /// Hide a map from picks for 12 hours.
+    pub fn snooze_12h(&mut self, path: &PathBuf) {
+        if let Some(e) = self.entries.iter_mut().find(|e| &e.path == path) {
+            e.snoozed_until = ms_data::store::now() as i64 + 12 * 3600;
+            self.dirty = true;
+            self.save_if_dirty();
+        }
+    }
+
+    /// Insert an entry from a background library scan without overwriting an existing entry.
+    pub fn insert_scanned(&mut self, entry: StdPlaylistEntry) {
+        if !self.entries.iter().any(|e| e.path == entry.path) {
+            self.entries.push(entry);
+            self.dirty = true;
+        }
+    }
 }
 
 fn std_star_color(stars: f64) -> Color32 {
@@ -357,18 +405,36 @@ impl App {
     pub fn std_playlist_ui(&mut self, ui: &mut egui::Ui) {
         let mut to_copy: Option<String> = None;
         let mut to_remove: Option<PathBuf> = None;
+        let mut to_snooze: Option<PathBuf> = None;
         let current_std = self
             .analysis()
             .and_then(|a| a.std_report.as_ref().map(|r| (a.path.clone(), r.clone())));
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let can_next = !self.std_playlist.filtered_indices().is_empty();
-            if ui
+            let next_resp = ui
                 .add_enabled(can_next, theme::Btn::new("Next").primary())
-                .on_hover_text("Copy the next matching standard map to clipboard for osu! song search")
+                .on_hover_text("Copy the next matching standard map to clipboard.\nRight-click: snooze current pick for 12 h.");
+            if next_resp.clicked() {
+                if let Some(entry) = self.std_playlist.pick_next() {
+                    to_copy = Some(entry.search_text());
+                }
+            }
+            next_resp.context_menu(|ui| {
+                let last = self.std_playlist.last_picked.clone();
+                if ui.add_enabled(last.is_some(), egui::Button::new("Skip for 12 h")).clicked() {
+                    if let Some(p) = last {
+                        to_snooze = Some(p);
+                    }
+                    ui.close();
+                }
+            });
+            if ui
+                .add_enabled(can_next, theme::Btn::new("Random"))
+                .on_hover_text("Pick a random matching standard map")
                 .clicked()
             {
-                if let Some(entry) = self.std_playlist.pick_next() {
+                if let Some(entry) = self.std_playlist.pick_random() {
                     to_copy = Some(entry.search_text());
                 }
             }
@@ -380,6 +446,14 @@ impl App {
                     self.std_playlist.record(path.clone(), rep);
                 }
             }
+            let scan_lbl = if self.std_playlist.scanning { "Scanning…" } else { "Scan Songs" };
+            if ui
+                .add_enabled(!self.std_playlist.scanning, theme::Btn::new(scan_lbl))
+                .on_hover_text("Scan osu!stable Songs folder for osu!standard maps (stored separately in std_playlist.json)")
+                .clicked()
+            {
+                self.start_std_scan();
+            }
             let sort_lbl = format!("Sort: {}", self.std_playlist.sort.label());
             if theme::button(ui, &sort_lbl)
                 .on_hover_text("Cycle sort order")
@@ -387,12 +461,16 @@ impl App {
             {
                 self.std_playlist.sort = self.std_playlist.sort.next();
             }
+            ui.checkbox(&mut self.std_playlist.show_snoozed, "Snoozed");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let count = self.std_playlist.filtered_indices().len();
                 let total = self.std_playlist.entries.len();
                 theme::dim_small(ui, format!("{count}/{total} maps"));
             });
         });
+        if !self.std_playlist.scan_status.is_empty() {
+            theme::dim_small(ui, &self.std_playlist.scan_status);
+        }
 
         ui.add_space(px(4.));
         ui.horizontal(|ui| {
@@ -483,10 +561,21 @@ impl App {
                                         .truncate()
                                         .sense(Sense::click()),
                                 );
-                                if resp.on_hover_text("Click to copy for osu! song search").clicked() {
+                                let resp = resp.on_hover_text("Click to copy for osu! song search\nRight-click: snooze or remove.");
+                                if resp.clicked() {
                                     to_copy = Some(e.search_text());
                                     self.std_playlist.last_picked = Some(e.path.clone());
                                 }
+                                resp.context_menu(|ui| {
+                                    if ui.button("Snooze 12 h").clicked() {
+                                        to_snooze = Some(e.path.clone());
+                                        ui.close();
+                                    }
+                                    if ui.button("Remove").clicked() {
+                                        to_remove = Some(e.path.clone());
+                                        ui.close();
+                                    }
+                                });
                                 let meta = format!(
                                     "{} · AR {:.1} · CS {:.1} · OD {:.1} · {:.0} BPM · {} · {:.0}pp SS",
                                     e.primary_skill,
@@ -517,11 +606,61 @@ impl App {
             });
         }
 
+        if let Some(p) = to_snooze {
+            self.std_playlist.snooze_12h(&p);
+        }
         if let Some(p) = to_remove {
             self.std_playlist.remove(&p);
         }
         if let Some(text) = to_copy {
             self.copy(text);
         }
+    }
+
+    /// Scan osu!stable's Songs folder on a background thread for osu!standard maps (capped at 500 new maps per run).
+    fn start_std_scan(&mut self) {
+        if self.std_playlist.scanning {
+            return;
+        }
+        let existing: std::collections::HashSet<PathBuf> =
+            self.std_playlist.entries.iter().map(|e| e.path.clone()).collect();
+        let mail = self.mail.clone();
+        self.std_playlist.scanning = true;
+        self.std_playlist.scan_status = "Scanning osu!stable Songs folder…".to_string();
+        std::thread::Builder::new()
+            .name("std-scan".into())
+            .spawn(move || {
+                let songs = ms_data::imports::stable_songs(&ms_data::paths::stable_data());
+                let mut added = 0usize;
+                if let Ok(dirs) = std::fs::read_dir(&songs) {
+                    'outer: for dir in dirs.flatten() {
+                        let Ok(files) = std::fs::read_dir(dir.path()) else { continue };
+                        for f in files.flatten() {
+                            let p = f.path();
+                            if p.extension().and_then(|s| s.to_str()).is_none_or(|ext| !ext.eq_ignore_ascii_case("osu")) {
+                                continue;
+                            }
+                            if existing.contains(&p) {
+                                continue;
+                            }
+                            if ms_std::read_osu_mode(&p) != Some(0) {
+                                continue;
+                            }
+                            let Ok(bytes) = std::fs::read(&p) else { continue };
+                            if let Ok(rep) = ms_std::analyze_bytes(&bytes, 1.0, "") {
+                                mail.send(crate::app::Msg::StdScanEntry(Box::new(
+                                    StdPlaylistEntry::from_report(p, &rep),
+                                )));
+                                added += 1;
+                                if added >= 500 {
+                                    break 'outer;
+                                }
+                            }
+                        }
+                    }
+                }
+                mail.send(crate::app::Msg::StdScanDone(added));
+            })
+            .ok();
     }
 }

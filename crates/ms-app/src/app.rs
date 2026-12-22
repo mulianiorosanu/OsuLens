@@ -56,6 +56,8 @@ pub enum Msg {
     Rec(Out),
     Analysed(viewer::Done),
     StdPlay(StdResult),
+    StdScanEntry(Box<crate::std_playlist::StdPlaylistEntry>),
+    StdScanDone(usize),
     Raise,
     Web(Box<crate::windows::WebInfo>),
     Backdrop(std::path::PathBuf, Option<Box<crate::backdrop::Images>>),
@@ -969,6 +971,18 @@ impl App {
                         self.std_result = Some(res);
                         self.overlay_update();
                     }
+                }
+                Msg::StdScanEntry(entry) => {
+                    self.std_playlist.insert_scanned(*entry);
+                }
+                Msg::StdScanDone(added) => {
+                    self.std_playlist.scanning = false;
+                    self.std_playlist.save_if_dirty();
+                    self.std_playlist.scan_status = if added == 0 {
+                        "Scan complete: no new standard maps found.".to_string()
+                    } else {
+                        format!("Scan complete: added {added} standard map{}.", if added == 1 { "" } else { "s" })
+                    };
                 }
                 Msg::Raise => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
                 Msg::Web(info) => self.web_show(*info),
