@@ -815,39 +815,6 @@ impl App {
             {
                 self.std_playlist.tab = StdTab::Library;
             }
-            let sr_label = if self.std_playlist.min_sr <= 0.05 && self.std_playlist.max_sr >= 11.95 {
-                "Star Filter".to_string()
-            } else {
-                format!("{:.1}–{:.1}★", self.std_playlist.min_sr, self.std_playlist.max_sr)
-            };
-            ui.menu_button(sr_label, |ui| {
-                if ui
-                    .selectable_label(self.std_playlist.min_sr <= 0.05 && self.std_playlist.max_sr >= 11.95, "All Stars")
-                    .clicked()
-                {
-                    self.std_playlist.min_sr = 0.0;
-                    self.std_playlist.max_sr = 12.0;
-                    ui.close();
-                }
-                ui.separator();
-                for &(lbl, lo, hi) in &[
-                    ("1★–2★ (Normal)", 1.0, 2.0),
-                    ("2★–3★ (Hard)", 2.0, 3.0),
-                    ("3★–4★ (Hard+)", 3.0, 4.0),
-                    ("4★–5★ (Insane)", 4.0, 5.0),
-                    ("5★–6★ (Insane+)", 5.0, 6.0),
-                    ("6★–7★ (Expert)", 6.0, 7.0),
-                    ("7★–8★ (Expert+)", 7.0, 8.0),
-                    ("8★+ (Master)", 8.0, 12.0),
-                ] {
-                    let active = (self.std_playlist.min_sr - lo).abs() < 1e-2 && (self.std_playlist.max_sr - hi).abs() < 1e-2;
-                    if ui.selectable_label(active, lbl).clicked() {
-                        self.std_playlist.min_sr = lo;
-                        self.std_playlist.max_sr = hi;
-                        ui.close();
-                    }
-                }
-            });
             let sk_label = if self.std_playlist.skill == "All" {
                 "Skillsets".to_string()
             } else {
@@ -1153,6 +1120,19 @@ impl App {
         }
 
         ui.add_space(px(4.));
+        let max_recorded_sr = (self
+            .std_playlist
+            .entries
+            .iter()
+            .map(|e| e.stars)
+            .fold(0.0f64, f64::max)
+            * 10.0)
+            .ceil()
+            / 10.0;
+        let sr_ceil = max_recorded_sr.max(1.0);
+        if self.std_playlist.max_sr > sr_ceil {
+            self.std_playlist.max_sr = sr_ceil;
+        }
         ui.horizontal(|ui| {
             let sr_w = px(138.);
             ui.add(
@@ -1161,9 +1141,10 @@ impl App {
                     .desired_width((ui.available_width() - sr_w).max(px(100.))),
             );
             ui.label(RichText::new("★").color(DIM).size(theme::small()));
-            ui.add(egui::DragValue::new(&mut self.std_playlist.min_sr).range(0.0..=12.0).speed(0.1).max_decimals(1));
+            ui.add(egui::DragValue::new(&mut self.std_playlist.min_sr).range(0.0..=sr_ceil).speed(0.1).max_decimals(1));
             ui.label(RichText::new("–").color(DIM).size(theme::small()));
-            ui.add(egui::DragValue::new(&mut self.std_playlist.max_sr).range(0.0..=12.0).speed(0.1).max_decimals(1));
+            ui.add(egui::DragValue::new(&mut self.std_playlist.max_sr).range(0.0..=sr_ceil).speed(0.1).max_decimals(1))
+                .on_hover_text(format!("Highest recorded star rating: {sr_ceil:.1}★"));
         });
 
         ui.add_space(px(3.));
