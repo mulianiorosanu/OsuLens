@@ -242,8 +242,12 @@ impl Tracker {
         let mode_num = d["beatmap"]["mode"]["number"].as_i64().unwrap_or(3);
         let reported = mode_num == 0 || mode_num == 3;
         let unparsed = d["beatmap"]["time"]["lastObject"].as_f64() == Some(0.);
-        let path = if reported || unparsed { self.chart(d).filter(|p| reported || file_is_supported(p)) } else { None };
-        let supported = reported || path.is_some();
+        let path = if reported || unparsed {
+            self.chart(d).filter(|p| if unparsed { file_is_supported(p) } else { reported })
+        } else {
+            None
+        };
+        let supported = if unparsed { path.is_some() } else { reported };
         let Some(state) = d["state"]["name"].as_str() else { return Obs { source: Some("game"), note: "unexpected tosu payload".into(), ..Obs::default() } };
         self.track(&state.to_lowercase(), d, path.as_ref());
         if state == "resultScreen" {
@@ -395,7 +399,8 @@ mod tests {
         d["beatmap"]["mode"]["number"] = json!(0);
         d["beatmap"]["time"]["lastObject"] = json!(0);
         d["beatmap"]["time"]["mp3Length"] = json!(1000);
-        assert_eq!(t.frame(&d).note, "not an osu!mania map");
+        std::fs::write(&c, "osu file format v14\n\n[General]\nMode: 1\n").unwrap();
+        assert_eq!(t.frame(&d).note, "not an osu!standard or osu!mania map");
         std::fs::write(&c, "osu file format v14\n\n[General]\nMode: 3\n").unwrap();
         assert_eq!(t.frame(&d).path.as_ref(), Some(&c));
         d["state"]["name"] = json!("play");
@@ -522,7 +527,7 @@ mod tests {
             let sha = c.file_name().unwrap().to_str().unwrap().to_string();
             // Already linked: the test must not write the real stable store.
             let st = std::fs::metadata(&c).unwrap();
-            t.stable_files.insert((c.clone(), st.modified().ok(), st.len()), c.clone());
+            t.stable_files.insert((long_path(&c), st.modified().ok(), st.len()), c.clone());
             t.stable_root = c.parent().map(Path::to_path_buf);
             t.done = Some(json!({"sha": sha, "t": 0, "own": own}));
             let mut r = state("resultScreen", 0., &c);
