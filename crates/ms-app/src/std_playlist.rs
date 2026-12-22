@@ -1008,14 +1008,15 @@ impl App {
         };
 
         let visible_for_pick = compute_indices(&self.std_playlist);
+        let pick_pool = &visible_for_pick[..visible_for_pick.len().min(MAX_SHOWN)];
 
         ui.horizontal_wrapped(|ui| {
-            let can_next = !visible_for_pick.is_empty();
+            let can_next = !pick_pool.is_empty();
             let next_resp = ui
                 .add_enabled(can_next, theme::Btn::new("Next").primary())
                 .on_hover_text("Copy the next matching standard map to clipboard.\nRight-click: snooze current pick for 12 h.");
             if next_resp.clicked() {
-                if let Some(entry) = self.std_playlist.pick_next_from(&visible_for_pick) {
+                if let Some(entry) = self.std_playlist.pick_next_from(pick_pool) {
                     let txt = entry.search_text();
                     self.std_playlist.scan_status = format!("Copied: {txt}");
                     to_copy = Some(txt);
@@ -1032,10 +1033,10 @@ impl App {
             });
             if ui
                 .add_enabled(can_next, theme::Btn::new("Random"))
-                .on_hover_text("Pick a random matching standard map")
+                .on_hover_text("Pick a random map from the displayed recommendations")
                 .clicked()
             {
-                if let Some(entry) = self.std_playlist.pick_random_from(&visible_for_pick) {
+                if let Some(entry) = self.std_playlist.pick_random_from(pick_pool) {
                     let txt = entry.search_text();
                     self.std_playlist.scan_status = format!("Copied: {txt}");
                     to_copy = Some(txt);
@@ -1108,6 +1109,12 @@ impl App {
         if self.std_playlist.scanning {
             let added = self.std_playlist.scan_added.load(std::sync::atomic::Ordering::Relaxed);
             theme::bar(ui, ((added % 500) as f32) / 500.0);
+        }
+        if let Some((top1, sweet, floor, avg_sr)) = top_stats {
+            theme::dim_small(
+                ui,
+                format!("Top 1: {top1:.0}pp · #20: {sweet:.0}pp · #100: {floor:.0}pp · Avg {avg_sr:.2}★"),
+            );
         }
         if !self.std_playlist.scan_status.is_empty() {
             theme::dim_small(ui, &self.std_playlist.scan_status);
@@ -1302,6 +1309,9 @@ impl App {
                 ui.spacing_mut().item_spacing.y = px(4.);
                 for &idx in indices.iter().take(cap) {
                     let e = &self.std_playlist.entries[idx];
+                    if self.std_playlist.last_picked.as_ref() == Some(&e.path) {
+                        continue; // already pinned above
+                    }
                     let (eff_sr, eff_ss) = e.for_mod(&active_mod);
                     let pb_opt = pb_map.get(e.path.as_path()).copied();
                     let is_picked = self.std_playlist.last_picked.as_ref() == Some(&e.path);
@@ -1425,12 +1435,6 @@ impl App {
             });
         }
 
-        if let Some((top1, sweet, floor, avg_sr)) = top_stats {
-            theme::dim_small(
-                ui,
-                format!("Top 1: {top1:.0}pp · #20: {sweet:.0}pp · #100: {floor:.0}pp · Avg {avg_sr:.2}★"),
-            );
-        }
         if start_scan {
             self.start_std_scan();
         }
