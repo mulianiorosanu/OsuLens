@@ -493,6 +493,8 @@ pub struct StdPlaylist {
     pub max_sr: f64,
     pub sort: StdSort,
     pub played_filter: PlayedFilter,
+    pub random_mode: bool,
+    pub random_seed: u64,
     pub last_picked: Option<PathBuf>,
     pub show_snoozed: bool,
     pub scanning: bool,
@@ -577,6 +579,8 @@ impl StdPlaylist {
             max_sr: 12.0,
             sort: StdSort::Recent,
             played_filter: PlayedFilter::All,
+            random_mode: false,
+            random_seed: 1,
             last_picked: None,
             show_snoozed: false,
             scanning: false,
@@ -739,23 +743,6 @@ impl StdPlaylist {
             .as_ref()
             .and_then(|p| filtered.iter().position(|&i| &self.entries[i].path == p))
             .map_or(0, |i| (i + 1) % filtered.len());
-        let picked = self.entries[filtered[pos]].clone();
-        self.last_picked = Some(picked.path.clone());
-        Some(picked)
-    }
-
-    /// Pick a pseudo-random map from the given filtered indices (avoiding repeating `last_picked` when possible).
-    pub fn pick_random_from(&mut self, filtered: &[usize]) -> Option<StdPlaylistEntry> {
-        if filtered.is_empty() {
-            return None;
-        }
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.subsec_nanos() as usize);
-        let mut pos = nanos % filtered.len();
-        if filtered.len() > 1 && self.last_picked.as_ref() == Some(&self.entries[filtered[pos]].path) {
-            pos = (pos + 1) % filtered.len();
-        }
         let picked = self.entries[filtered[pos]].clone();
         self.last_picked = Some(picked.path.clone());
         Some(picked)
@@ -977,7 +964,44 @@ impl App {
                     true
                 })
                 .collect();
-            if pl.sort == StdSort::Recommended {
+            if pl.random_mode {
+                // Deterministic pseudo-random shuffle diversified across primary skills (round-robin).
+                let hash = |idx: usize, seed: u64| -> u64 {
+                    let mut x = (idx as u64).wrapping_add(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                    x ^ (x >> 31)
+                };
+                let mut by_skill: std::collections::BTreeMap<&str, Vec<usize>> = std::collections::BTreeMap::new();
+                for i in list {
+                    by_skill.entry(pl.entries[i].primary_skill.as_str()).or_default().push(i);
+                }
+                let mut buckets: Vec<Vec<usize>> = by_skill
+                    .into_values()
+                    .map(|mut b| {
+                        b.sort_by_key(|&i| hash(i, pl.random_seed));
+                        b
+                    })
+                    .collect();
+                // Shuffle bucket order as well so the first skill isn't always alphabetical.
+                buckets.sort_by_key(|b| b.first().map_or(0, |&i| hash(i, pl.random_seed ^ 0xA5A5_A5A5)));
+                let mut out = Vec::new();
+                let mut round = 0usize;
+                loop {
+                    let mut added_any = false;
+                    for b in &buckets {
+                        if let Some(&i) = b.get(round) {
+                            out.push(i);
+                            added_any = true;
+                        }
+                    }
+                    if !added_any {
+                        break;
+                    }
+                    round += 1;
+                }
+                list = out;
+            } else if pl.sort == StdSort::Recommended {
                 let target_pp = ref_pp.unwrap_or(0.0);
                 let top1_pp = top_stats.map(|(t1, _, _, _)| t1).unwrap_or(target_pp * 1.25);
                 list.sort_by(|&a, &b| {
@@ -1008,15 +1032,14 @@ impl App {
         };
 
         let visible_for_pick = compute_indices(&self.std_playlist);
-        let pick_pool = &visible_for_pick[..visible_for_pick.len().min(MAX_SHOWN)];
 
         ui.horizontal_wrapped(|ui| {
-            let can_next = !pick_pool.is_empty();
+            let can_next = !visible_for_pick.is_empty();
             let next_resp = ui
                 .add_enabled(can_next, theme::Btn::new("Next").primary())
                 .on_hover_text("Copy the next matching standard map to clipboard.\nRight-click: snooze current pick for 12 h.");
             if next_resp.clicked() {
-                if let Some(entry) = self.std_playlist.pick_next_from(pick_pool) {
+                if let Some(entry) = self.std_playlist.pick_next_from(&visible_for_pick) {
                     let txt = entry.search_text();
                     self.std_playlist.scan_status = format!("Copied: {txt}");
                     to_copy = Some(txt);
@@ -1031,17 +1054,32 @@ impl App {
                     ui.close();
                 }
             });
-            if ui
-                .add_enabled(can_next, theme::Btn::new("Random"))
-                .on_hover_text("Pick a random map from the displayed recommendations")
-                .clicked()
-            {
-                if let Some(entry) = self.std_playlist.pick_random_from(pick_pool) {
-                    let txt = entry.search_text();
-                    self.std_playlist.scan_status = format!("Copied: {txt}");
-                    to_copy = Some(txt);
+            let rand_btn = ui
+                .add(theme::Btn::new("Random").selected(self.std_playlist.random_mode))
+                .on_hover_text("Toggle Random mode: shuffles the entire filtered playlist across different skills.\nRight-click: reshuffle with a new seed.");
+            if rand_btn.clicked() {
+                self.std_playlist.random_mode = !self.std_playlist.random_mode;
+                if self.std_playlist.random_mode {
+                    let nanos = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(1, |d| d.as_nanos() as u64);
+                    self.std_playlist.random_seed = nanos.wrapping_add(1);
+                    self.std_playlist.scan_status = "Random mode ON: shuffled across skills (right-click Random to reshuffle).".to_string();
+                } else {
+                    self.std_playlist.scan_status = "Random mode OFF.".to_string();
                 }
             }
+            rand_btn.context_menu(|ui| {
+                if ui.button("Reshuffle").clicked() {
+                    let nanos = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(1, |d| d.as_nanos() as u64);
+                    self.std_playlist.random_mode = true;
+                    self.std_playlist.random_seed = nanos.wrapping_add(1);
+                    self.std_playlist.scan_status = "Playlist reshuffled.".to_string();
+                    ui.close();
+                }
+            });
             if let Some((ref path, ref rep)) = current_std {
                 if theme::button(ui, "+ Add current")
                     .on_hover_text("Save the currently selected osu!standard map to your standard playlist")
@@ -1109,12 +1147,6 @@ impl App {
         if self.std_playlist.scanning {
             let added = self.std_playlist.scan_added.load(std::sync::atomic::Ordering::Relaxed);
             theme::bar(ui, ((added % 500) as f32) / 500.0);
-        }
-        if let Some((top1, sweet, floor, avg_sr)) = top_stats {
-            theme::dim_small(
-                ui,
-                format!("Top 1: {top1:.0}pp · #20: {sweet:.0}pp · #100: {floor:.0}pp · Avg {avg_sr:.2}★"),
-            );
         }
         if !self.std_playlist.scan_status.is_empty() {
             theme::dim_small(ui, &self.std_playlist.scan_status);
@@ -1309,9 +1341,6 @@ impl App {
                 ui.spacing_mut().item_spacing.y = px(4.);
                 for &idx in indices.iter().take(cap) {
                     let e = &self.std_playlist.entries[idx];
-                    if self.std_playlist.last_picked.as_ref() == Some(&e.path) {
-                        continue; // already pinned above
-                    }
                     let (eff_sr, eff_ss) = e.for_mod(&active_mod);
                     let pb_opt = pb_map.get(e.path.as_path()).copied();
                     let is_picked = self.std_playlist.last_picked.as_ref() == Some(&e.path);
@@ -1435,6 +1464,12 @@ impl App {
             });
         }
 
+        if let Some((top1, sweet, floor, avg_sr)) = top_stats {
+            theme::dim_small(
+                ui,
+                format!("Top 1: {top1:.0}pp · #20: {sweet:.0}pp · #100: {floor:.0}pp · Avg {avg_sr:.2}★"),
+            );
+        }
         if start_scan {
             self.start_std_scan();
         }
