@@ -39,6 +39,11 @@ impl App {
 
         // PP milestones card.
         self.std_pp_card(ui, rep);
+
+        // Post-play result card (when a standard play on this map has finished).
+        if let Some(res) = self.std_result.clone().filter(|r| r.path == a.path) {
+            self.std_result_card(ui, &res);
+        }
     }
 
     fn std_title_card(&mut self, ui: &mut Ui, a: &Arc<Analysis>, rep: &StdReport) {
@@ -241,6 +246,68 @@ impl App {
                         ));
                     });
                 }
+            });
+        });
+    }
+
+    fn std_result_card(&self, ui: &mut Ui, res: &crate::app::StdResult) {
+        theme::card(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = px(3.);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Last Play").strong().color(TEXT).size(theme::small()));
+                if !res.mods.is_empty() {
+                    ui.label(RichText::new(&res.mods).color(DIM).size(theme::small()));
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(ref p) = res.play_pp {
+                        let fc_txt = if res.n_miss > 0 || res.combo < res.max_combo.saturating_sub(5) {
+                            format!(" (FC {:.0})", p.fc_pp)
+                        } else {
+                            String::new()
+                        };
+                        ui.label(
+                            RichText::new(format!("{:.0} pp{fc_txt}", p.pp))
+                                .strong()
+                                .color(ACCENT)
+                                .size(theme::body()),
+                        )
+                        .on_hover_text(format!(
+                            "Aim: {:.1} pp\nSpeed: {:.1} pp\nAcc: {:.1} pp\nFL: {:.1} pp\nFC Est: {:.1} pp",
+                            p.pp_aim, p.pp_speed, p.pp_acc, p.pp_fl, p.fc_pp
+                        ));
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = px(8.);
+                if !res.rank.is_empty() {
+                    let rc = match res.rank.as_str() {
+                        "SS" | "X" | "SSH" | "XH" => Color32::from_rgb(0xfb, 0xbf, 0x24),
+                        "S" | "SH" => Color32::from_rgb(0x60, 0xa5, 0xfa),
+                        "A" => Color32::from_rgb(0x4a, 0xde, 0x80),
+                        "B" => Color32::from_rgb(0x38, 0xbd, 0xf8),
+                        _ => TEXT,
+                    };
+                    ui.label(RichText::new(&res.rank).strong().color(rc).size(theme::body()));
+                }
+                ui.label(RichText::new(format!("{:.2}%", res.accuracy)).strong().color(TEXT).size(theme::small()));
+                ui.label(RichText::new(format!("{}x / {}x", res.combo, res.max_combo)).color(DIM).size(theme::small()));
+                if let Some(ur) = res.ur {
+                    let tip = res.mean_ms.map_or_else(String::new, |m| format!("Mean offset: {m:+.2} ms"));
+                    ui.label(RichText::new(format!("UR {ur:.1}")).color(DIM).size(theme::small()))
+                        .on_hover_text(tip);
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = px(8.);
+                ui.label(RichText::new(format!("{}x300", res.n300)).color(Color32::from_rgb(0x60, 0xa5, 0xfa)).size(theme::small()));
+                ui.label(RichText::new(format!("{}x100", res.n100)).color(Color32::from_rgb(0x4a, 0xde, 0x80)).size(theme::small()));
+                ui.label(RichText::new(format!("{}x50", res.n50)).color(Color32::from_rgb(0xfb, 0xbf, 0x24)).size(theme::small()));
+                ui.label(
+                    RichText::new(format!("{} miss", res.n_miss))
+                        .color(if res.n_miss == 0 { DIM } else { Color32::from_rgb(0xf8, 0x71, 0x71) })
+                        .size(theme::small()),
+                );
             });
         });
     }

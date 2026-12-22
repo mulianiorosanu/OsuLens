@@ -628,6 +628,22 @@ impl App {
             if ui.add(theme::Btn::new("Settings").selected(self.open.menu)).on_hover_text("Settings and website maps").clicked() {
                 self.open.menu = !self.open.menu;
             }
+            // Manual gamemode toggle (Auto / std / mania).
+            {
+                use crate::app::GameModeFilter;
+                let (label, tip) = match self.game_mode_filter {
+                    GameModeFilter::Auto => ("Auto", "Mode: Auto-switch between osu!standard and osu!mania. Click to lock osu!standard."),
+                    GameModeFilter::Standard => ("std", "Mode: Locked to osu!standard. Click to lock osu!mania."),
+                    GameModeFilter::Mania => ("mania", "Mode: Locked to osu!mania. Click to return to Auto-switch."),
+                };
+                if ui.add(theme::Btn::new(label).selected(self.game_mode_filter != GameModeFilter::Auto)).on_hover_text(tip).clicked() {
+                    self.game_mode_filter = match self.game_mode_filter {
+                        GameModeFilter::Auto => GameModeFilter::Standard,
+                        GameModeFilter::Standard => GameModeFilter::Mania,
+                        GameModeFilter::Mania => GameModeFilter::Auto,
+                    };
+                }
+            }
             // Quick rate preview selector for scouting target dans without changing osu! mods.
             let rate_label = match self.preview_rate {
                 Some(r) => format!("{r:.2}x*"),
@@ -739,7 +755,21 @@ impl App {
             (self.extra, self.extra_scale) = (extra, theme::scale());
         }
         if let Some(a) = &analysis {
-            if let Some(std_rep) = a.std_report.clone() {
+            use crate::app::GameModeFilter;
+            let is_std = a.std_report.is_some();
+            if self.game_mode_filter == GameModeFilter::Standard && !is_std {
+                theme::card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    theme::dim(ui, "Locked to osu!standard");
+                    theme::dim_small(ui, "Select an osu!standard map, or switch mode to Auto / mania.");
+                });
+            } else if self.game_mode_filter == GameModeFilter::Mania && is_std {
+                theme::card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    theme::dim(ui, "Locked to osu!mania");
+                    theme::dim_small(ui, "Select an osu!mania map, or switch mode to Auto / std.");
+                });
+            } else if let Some(std_rep) = a.std_report.clone() {
                 self.std_main_ui(ui, a, &std_rep, foot);
             } else {
             ui.spacing_mut().item_spacing.y = px(CARD_GAP);

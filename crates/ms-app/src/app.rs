@@ -23,6 +23,31 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GameModeFilter {
+    #[default]
+    Auto,
+    Standard,
+    Mania,
+}
+
+#[derive(Clone, Debug)]
+pub struct StdResult {
+    pub path: PathBuf,
+    pub accuracy: f64, // 0..=100
+    pub rank: String,
+    pub mods: String,
+    pub combo: u32,
+    pub max_combo: u32,
+    pub n300: u32,
+    pub n100: u32,
+    pub n50: u32,
+    pub n_miss: u32,
+    pub play_pp: Option<ms_std::PlayPp>,
+    pub ur: Option<f64>,
+    pub mean_ms: Option<f64>,
+}
+
 pub const DEBUG_ENV: &str = "DANLENS_DEBUG";
 
 pub enum Msg {
@@ -166,6 +191,8 @@ pub struct App {
     pub show_ln_layer: bool,
     pub show_jack_layer: bool,
     pub last_timing: Option<crate::timing_stats::TimingStats>,
+    pub std_result: Option<StdResult>,
+    pub game_mode_filter: GameModeFilter,
     pub clipboard: Option<arboard::Clipboard>,
     pub flash: Option<(String, Instant)>, // a short footer note ("Copied") and when it goes
     profile_asked: bool, // the Stats pages are built once in the background for the main window's "you" comparisons
@@ -212,7 +239,7 @@ impl App {
             obs: Obs { note: "starting…".into(), ..Obs::default() }, shown: None, pending: None, generation: 0, requested: None, live: None, card: None, card_note: None,
             views: MODES.into_iter().map(|m| (m, view())).collect(), stats: None, cleanup: Default::default(), stats_open: false, stats_wait: None, chips_open: HashSet::new(), revision: 0, selection_id: 0,
             units, result: None, result_dan: None, status_text: String::new(), delivery: None, jobs: Vec::new(), blocker: None, foot: String::new(), recs_opened: None, open: Open::default(), save_at: None, page: None, tracking, debug,
-            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., preview_rate: None, dan_filter: None, session_started: Instant::now(), session_plays: 0, session_best_ma: None, session_best_reform: None, show_ln_layer: false, show_jack_layer: false, last_timing: None, clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
+            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., preview_rate: None, dan_filter: None, session_started: Instant::now(), session_plays: 0, session_best_ma: None, session_best_reform: None, show_ln_layer: false, show_jack_layer: false, last_timing: None, std_result: None, game_mode_filter: GameModeFilter::Auto, clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
         };
         app.auto_keys(true);
         if !debug && asks_profile(&app.db) {
@@ -624,6 +651,29 @@ impl App {
             .and_then(Value::as_array)
             .map(|arr| arr.iter().filter_map(Value::as_f64).collect::<Vec<_>>())
             .and_then(|v| crate::timing_stats::TimingStats::from_errors(&v));
+        // Intercept osu!standard scores so they show live PP & stats in stdview without polluting mania's DB.
+        let is_std = std::fs::read(&path).is_ok_and(|b| ms_std::is_osu_standard(&b));
+        if is_std {
+            let hits = &score["hits"];
+            let n300 = hits["300"].as_u64().unwrap_or(0) as u32;
+            let n100 = hits["100"].as_u64().unwrap_or(0) as u32;
+            let n50 = hits["50"].as_u64().unwrap_or(0) as u32;
+            let n_miss = hits["0"].as_u64().unwrap_or(0) as u32;
+            let combo = score["max_combo"].as_u64().unwrap_or(0) as u32;
+            let acc_raw = score["accuracy"].as_f64().unwrap_or(0.0);
+            let accuracy = if acc_raw <= 1.0 && acc_raw > 0.0 { acc_raw * 100.0 } else { acc_raw };
+            let mods = score["mods"].as_str().unwrap_or("").to_string();
+            let rate = score["rate"].as_f64().unwrap_or(1.0);
+            let rank = score["rank"].as_str().unwrap_or("").to_string();
+            let play_pp = std::fs::read(&path)
+                .ok()
+                .and_then(|bytes| ms_std::compute_play_pp(&bytes, rate, &mods, n300, n100, n50, n_miss, combo).ok());
+            let max_combo = self.analysis().and_then(|a| a.std_report.as_ref()).map_or(combo, |r| r.max_combo);
+            let (ur, mean_ms) = self.last_timing.as_ref().map_or((None, None), |t| (Some(t.ur), Some(t.mean_ms)));
+            self.std_result = Some(StdResult { path: path.clone(), accuracy, rank, mods, combo, max_combo, n300, n100, n50, n_miss, play_pp, ur, mean_ms });
+            self.session_plays = self.session_plays.saturating_add(1);
+            return;
+        }
         if !score_allowed(&self.db, &score, attempt.as_ref().filter(|_| fresh), true).unwrap_or(true) {
             self.foot = "play excluded: tracking was paused".into();
             return;

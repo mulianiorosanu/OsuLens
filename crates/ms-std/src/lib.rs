@@ -513,6 +513,91 @@ pub fn analyze_bytes(data: &[u8], rate: f64, mods: &str) -> Result<StdReport, St
     Ok(report)
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PlayPp {
+    pub pp: f64,
+    pub pp_aim: f64,
+    pub pp_speed: f64,
+    pub pp_acc: f64,
+    pub pp_fl: f64,
+    pub fc_pp: f64, // estimated PP with 0 misses and full combo at the same judgement distribution
+}
+
+/// Compute official rosu-pp performance points for a completed osu!standard play.
+pub fn compute_play_pp(
+    data: &[u8],
+    rate: f64,
+    mods: &str,
+    n300: u32,
+    n100: u32,
+    n50: u32,
+    n_miss: u32,
+    max_combo: u32,
+) -> Result<PlayPp, String> {
+    let map = Beatmap::from_bytes(data).map_err(|e| format!("beatmap parse error: {e}"))?;
+    if map.mode != GameMode::Osu {
+        return Err("not an osu!standard beatmap".into());
+    }
+    let eff_rate = if rate.is_finite() && rate > 0.05 { rate } else { 1.0 };
+    let bits = if (eff_rate - 0.75).abs() < 1e-3 && mods.to_ascii_uppercase().contains("HT") {
+        mods_bits(mods)
+    } else if (eff_rate - 1.5).abs() < 1e-3
+        && (mods.to_ascii_uppercase().contains("DT") || mods.to_ascii_uppercase().contains("NC"))
+    {
+        mods_bits(mods)
+    } else {
+        non_rate_bits(mods)
+    };
+    let custom_rate = bits & ((1 << 6) | (1 << 8)) == 0 && (eff_rate - 1.0).abs() >= 1e-4;
+
+    let mut diff = Difficulty::new().mods(bits).lazer(true);
+    if custom_rate {
+        diff = diff.clock_rate(eff_rate);
+    }
+    let attrs = match diff.calculate(&map) {
+        DifficultyAttributes::Osu(a) => a,
+        _ => return Err("unexpected non-standard difficulty attributes".into()),
+    };
+
+    let mut perf = Performance::new(DifficultyAttributes::Osu(attrs.clone()))
+        .lazer(true)
+        .mods(bits)
+        .n300(n300)
+        .n100(n100)
+        .n50(n50)
+        .misses(n_miss)
+        .combo(max_combo);
+    if custom_rate {
+        perf = perf.clock_rate(eff_rate);
+    }
+    let (pp, pp_aim, pp_speed, pp_acc, pp_fl) = match perf.calculate() {
+        PerformanceAttributes::Osu(p) => (p.pp, p.pp_aim, p.pp_speed, p.pp_acc, p.pp_flashlight),
+        _ => return Err("unexpected non-standard performance attributes".into()),
+    };
+
+    let fc_pp = if n_miss == 0 && max_combo >= attrs.max_combo.saturating_sub(5) {
+        pp
+    } else {
+        let mut fc_perf = Performance::new(DifficultyAttributes::Osu(attrs.clone()))
+            .lazer(true)
+            .mods(bits)
+            .n300(n300.saturating_add(n_miss))
+            .n100(n100)
+            .n50(n50)
+            .misses(0)
+            .combo(attrs.max_combo);
+        if custom_rate {
+            fc_perf = fc_perf.clock_rate(eff_rate);
+        }
+        match fc_perf.calculate() {
+            PerformanceAttributes::Osu(p) => p.pp,
+            _ => pp,
+        }
+    };
+
+    Ok(PlayPp { pp, pp_aim, pp_speed, pp_acc, pp_fl, fc_pp })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
