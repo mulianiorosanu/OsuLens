@@ -1263,6 +1263,21 @@ impl App {
             ui.add_space(px(3.));
         }
         let indices = visible_for_pick;
+        // Pin Top Plays summary card at the bottom (matching mania's rec-status card).
+        if let Some((top1, sweet, floor, avg_sr)) = top_stats {
+            egui::Panel::bottom("std-rec-status")
+                .frame(egui::Frame::new().inner_margin(egui::Margin { top: 4, ..Default::default() }))
+                .show_separator_line(false)
+                .show(ui, |ui| {
+                    theme::card(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        theme::dim_small(
+                            ui,
+                            format!("Top 1: {top1:.0}pp · #20: {sweet:.0}pp · #100: {floor:.0}pp · Avg {avg_sr:.2}★"),
+                        );
+                    });
+                });
+        }
         // Pin the currently picked map at the top using the same two-row card layout as the list.
         if let Some(picked_idx) = self
             .std_playlist
@@ -1519,12 +1534,6 @@ impl App {
             });
         }
 
-        if let Some((top1, sweet, floor, avg_sr)) = top_stats {
-            theme::dim_small(
-                ui,
-                format!("Top 1: {top1:.0}pp · #20: {sweet:.0}pp · #100: {floor:.0}pp · Avg {avg_sr:.2}★"),
-            );
-        }
         if start_scan {
             self.start_std_scan();
         }
