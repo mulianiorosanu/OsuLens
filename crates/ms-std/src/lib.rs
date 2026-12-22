@@ -368,10 +368,12 @@ fn classify_skills(r: &StdReport, times: &[f64], rate: f64) -> (String, Vec<Skil
         push(&mut skills, "Burst / FC", 0.38 + (1.0 - r.slider_factor) * 0.75 + speed_ratio * 0.35);
     }
 
-    // Tech / Slider Tech — weight true slider difficulty (`slider_factor` drop) over raw slider count
+    // Tech / Slider Tech — weight true slider difficulty (`slider_factor` drop) over raw slider count,
+    // and avoid tagging low-star Easy/Normal maps as Tech unless sliders are unusually tricky.
     let slider_diff_drop = (1.0 - r.slider_factor).max(0.0);
     let tech_score = slider_diff_drop * 4.2 + (r.aim_difficult_sliders / 10.0).min(0.45) + slider_ratio * 0.12;
-    if r.slider_factor < 0.92 || (slider_diff_drop >= 0.05 && tech_score >= 0.42) {
+    let is_real_tech = r.slider_factor < 0.85 || (r.stars >= 3.5 && (r.slider_factor < 0.92 || (slider_diff_drop >= 0.05 && tech_score >= 0.42)));
+    if is_real_tech {
         push(&mut skills, "Tech / Slider", tech_score);
     }
 
@@ -769,6 +771,22 @@ SliderMultiplier:1.8
         };
         let (primary, _, _) = classify_skills(&normal_hard, &[], 1.0);
         assert_eq!(primary, "Aim / Jump");
+
+        let easy = StdReport {
+            stars: 2.0,
+            aim: 1.11,
+            speed: 0.76,
+            slider_factor: 0.941,
+            n_circles: 127,
+            n_sliders: 79,
+            n_objects: 209,
+            cs: 3.0,
+            ar: 3.5,
+            bpm: BpmStats { min: 172.0, main: 172.0, max: 172.0 },
+            ..StdReport::default()
+        };
+        let (primary_easy, _, _) = classify_skills(&easy, &[], 1.0);
+        assert_eq!(primary_easy, "Aim / Jump");
 
         let tech = StdReport {
             stars: 6.4,
