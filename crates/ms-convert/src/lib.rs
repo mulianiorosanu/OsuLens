@@ -1,4 +1,4 @@
-//! Keymode conversion: Torosu's key converter (MIT, see LICENSE-Torosu), commit d4d97c9, reduced to what DanLens uses.
+//! Keymode conversion: Torosu's key converter (MIT, see LICENSE-Torosu), commit d4d97c9, reduced to what OsuLens uses.
 //! Every convert is a separate new set on both clients, with no online ids: lazer marks an installed set for deletion
 //! when an import has its OnlineID (BeatmapImporter.PreImport), so Torosu's merge into the original set must never
 //! reach it, and one output per chart keeps its sha and md5 the same on either client.

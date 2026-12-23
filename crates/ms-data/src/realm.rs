@@ -365,7 +365,7 @@ impl Realm {
         }
         let select = (bytes[23] & 1) as usize;
         if bytes[20 + select] != FORMAT {
-            return Err(format!("client.realm uses Realm file format {}, this version reads {FORMAT}: update DanLens", bytes[20 + select]));
+            return Err(format!("client.realm uses Realm file format {}, this version reads {FORMAT}: update OsuLens", bytes[20 + select]));
         }
         Ok(Realm { map })
     }

@@ -265,16 +265,17 @@ pub(crate) fn with_invert(p: &Pick, msg: String) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn the_import_message_is_a_length_then_lazers_json() {
         let u16s = |t: &str| t.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
         let dll = [b"MZ..".to_vec(), u16s("Assembly Version"), vec![0; 4], u16s("2026.804.2.0"), vec![0; 2], u16s("junk")].concat();
         let version = assembly_version(&dll).unwrap();
         assert_eq!(version, "2026.804.2.0");
-        let frame = ipc_frame(std::path::Path::new("/d/danlens/a.osz"), &version);
+        let frame = ipc_frame(std::path::Path::new("/d/osulens/a.osz"), &version);
         let json = &frame[4..];
         assert_eq!(u32::from_le_bytes(frame[..4].try_into().unwrap()) as usize, json.len());
-        assert_eq!(std::str::from_utf8(json).unwrap(), r#"{"Type":"osu.Game.IPC.ArchiveImportMessage, osu.Game, Version=2026.804.2.0, Culture=neutral, PublicKeyToken=null","Value":{"Path":"/d/danlens/a.osz"}}"#);
+        assert_eq!(std::str::from_utf8(json).unwrap(), r#"{"Type":"osu.Game.IPC.ArchiveImportMessage, osu.Game, Version=2026.804.2.0, Culture=neutral, PublicKeyToken=null","Value":{"Path":"/d/osulens/a.osz"}}"#);
     }
 
     #[test]

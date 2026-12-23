@@ -400,7 +400,7 @@ impl Backdrop {
                 let sha = chart.file_name().and_then(|s| s.to_str()).filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
                 // 1) Try beside the chart directly (stable Songs path) or lazer client.realm
                 let mut found = find(&chart, &mut index);
-                // 2) For DanLens's content-addressed stable blob store, resolve the real Songs folder via osu!.db + md5
+                // 2) For OsuLens's content-addressed stable blob store, resolve the real Songs folder via osu!.db + md5
                 if found.is_none() {
                     if let Some(m) = md5.as_deref() {
                         if let Some(real_osu) = stable.chart_path(m) {
@@ -431,7 +431,7 @@ impl Backdrop {
         Backdrop { tx, wanted: None, shown: None, before: None, since: 0. }
     }
 
-    /// The selected chart changed (optional `md5` lets DanLens's stable blob store resolve the real Songs folder).
+    /// The selected chart changed (optional `md5` lets OsuLens's stable blob store resolve the real Songs folder).
     pub fn want_with_md5(&mut self, chart: &Path, md5: Option<String>) {
         if self.wanted.as_deref() != Some(chart) {
             self.wanted = Some(chart.to_path_buf());

@@ -1,6 +1,6 @@
 //! An index of lazer's hash-named file store: the string lazer prints in its log ("Artist - Title (Creator) [Version]")
 //! → the .osu path, for both romanised and unicode metadata. Only used when tosu is not running. Cached in
-//! ~/.cache/danlens/index.json, rebuilt when a selected map is missing from it.
+//! ~/.cache/osulens/index.json, rebuilt when a selected map is missing from it.
 use crate::paths;
 use ms_calc::background::background_map;
 use serde_json::{json, Value};

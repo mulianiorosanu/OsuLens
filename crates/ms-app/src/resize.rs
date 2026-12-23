@@ -26,7 +26,7 @@ pub fn inner(ctx: &Context, title: &str, to: Vec2) {
 fn kwin(title: &str, d: Vec2) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static N: AtomicU32 = AtomicU32::new(0);
-    let name = format!("danlens-resize-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed));
+    let name = format!("osulens-resize-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed));
     let path = std::env::temp_dir().join(format!("{name}.js"));
     let title = serde_json::to_string(title).unwrap_or_default();
     std::fs::write(&path, format!("for (const w of workspace.windowList()) if (w.pid === {} && w.caption === {title}) {{ const g = w.frameGeometry; \

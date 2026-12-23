@@ -144,7 +144,7 @@ pub fn parse(data: &[u8]) -> Result<Chart, ChartError> {
 pub type Object = (i64, i64, i64, bool);
 
 /// `parse` with the hit objects in file order, for lazer's star rating (`features::lazer_notes`); None when a value isn't a whole
-/// number (rosu reads fractions, `parse` truncates them), an object is a slider or spinner, or the file is DanLens's own
+/// number (rosu reads fractions, `parse` truncates them), an object is a slider or spinner, or the file is OsuLens's own
 /// modded chart.
 pub fn parse_with_objects(data: &[u8]) -> Result<(Chart, Option<Vec<Object>>), ChartError> {
     parse_inner(data, true)

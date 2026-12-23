@@ -1,4 +1,4 @@
-//! The osu! state DanLens needs, read from the game's memory instead of running tosu next to it. Ported from tosu v4.26.3
+//! The osu! state OsuLens needs, read from the game's memory instead of running tosu next to it. Ported from tosu v4.26.3
 //! (LGPL-3.0, see LICENSE-tosu): stable's patterns and offsets and lazer's object paths are tosu's work, reduced to the fields
 //! used here. lazer's field offsets come from `layout`, computed from the game's DLLs.
 //! `Reader::poll` returns tosu's /websocket/v2 shape, the watcher's input since before this crate existed.

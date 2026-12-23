@@ -935,7 +935,7 @@ impl App {
                 state["pick"] = json!({"title": p.title, "expected": format!("~{:.1}%", 100. * self.units.acc(fmt::pick_acc(p, &self.obs, self.card.as_deref()))), "set": format!("{:.2}× {}", p.rate, fmt::wanted_mod(p.rate))});
             }
         }
-        // Only a tosu the player runs themselves: DanLens no longer needs one.
+        // Only a tosu the player runs themselves: OsuLens no longer needs one.
         let Some(dir) = ms_rec::navigation::running_tosu().map(|exe| ms_data::tools::overlay_dir(&exe)) else { return };
         if self.page.as_ref() != Some(&dir) {
             let _ = ms_data::tools::install_overlay(&dir);

@@ -90,7 +90,7 @@ pub fn one_by_sha(db: &Db, sha: &str) -> Result<Option<Inst>> {
 }
 
 /// The charts in the client's library: installed ones, and each installed chart rated under Invert (played as its source with the
-/// mod on; its own file is DanLens's, so without it every Invert row left the list: user 2026-11-21 "dont see any").
+/// mod on; its own file is OsuLens's, so without it every Invert row left the list: user 2026-11-21 "dont see any").
 pub fn local_shas(db: &Db) -> Result<std::collections::HashSet<String>> {
     let mut q = db.prepare("SELECT sha256 FROM installed UNION SELECT m.sha FROM mod_charts m JOIN installed i ON i.sha256 = m.source WHERE m.tag IN ('IN', 'INW')")?;
     let rows = q.query_map([], |r| r.get(0))?;

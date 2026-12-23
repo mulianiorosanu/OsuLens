@@ -1,4 +1,4 @@
-//! DanLens's store: rec.db, imports, public evidence, paths. Schema and file formats match the Python app's, so
+//! OsuLens's store: rec.db, imports, public evidence, paths. Schema and file formats match the Python app's, so
 //! an existing data folder needs no migration.
 pub mod blobs;
 pub mod codec;

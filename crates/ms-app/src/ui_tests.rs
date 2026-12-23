@@ -899,7 +899,6 @@ fn closing_details_returns_the_window_to_its_compact_size() {
         settle(&mut h, &mut want);
         heights.push(want.y);
     }
-    eprintln!("{heights:?} {:?}", h.state().s.win);
     assert!(heights.iter().skip(1).step_by(2).all(|&y| y == 240.), "closed back to 240: {heights:?}");
     assert!(heights.iter().step_by(2).all(|&y| y > 240. && y == heights[0]), "open grows by the rows each time: {heights:?}");
 }

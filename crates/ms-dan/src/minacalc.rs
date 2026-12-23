@@ -100,7 +100,7 @@ fn find_msd_exe() -> Option<&'static PathBuf> {
             }
             if let Ok(cwd) = std::env::current_dir() {
                 cands.push(cwd.join("tools").join("bin").join(name));
-                cands.push(cwd.join("DanLens").join("tools").join("bin").join(name));
+                cands.push(cwd.join("OsuLens").join("tools").join("bin").join(name));
                 cands.push(cwd.join("Dan-Overlay").join("tools").join("bin").join(name));
             }
             // Compile-time workspace root fallback for dev/tests

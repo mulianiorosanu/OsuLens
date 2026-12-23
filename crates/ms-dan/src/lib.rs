@@ -1,4 +1,4 @@
-//! Dan-Overlay 4K dan estimation port for DanLens.
+//! Dan-Overlay 4K dan estimation port for OsuLens.
 //!
 //! Calculates **every** 4K dan estimate for a selected chart:
 //! - Reform (ISOR engine + dual-band RBF Ridge + P2 + anchors)
@@ -24,7 +24,7 @@ pub use minacalc::MsdScores;
 
 use ms_calc::chart::Chart;
 
-/// A Dan-Overlay recognized skillset preset mapped to DanLens's playlist skill keys.
+/// A Dan-Overlay recognized skillset preset mapped to OsuLens's playlist skill keys.
 #[derive(Clone, Copy, Debug)]
 pub struct SkillsetPreset {
     pub id: &'static str,
@@ -34,7 +34,7 @@ pub struct SkillsetPreset {
     pub group: &'static str,
 }
 
-/// All 4K skillsets / pattern families recognized by Dan-Overlay, mapped to DanLens's
+/// All 4K skillsets / pattern families recognized by Dan-Overlay, mapped to OsuLens's
 /// `ms_model::skills` keys for playlist suggestions.
 pub const SKILLSET_PRESETS: &[SkillsetPreset] = &[
     SkillsetPreset {

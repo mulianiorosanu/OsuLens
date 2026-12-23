@@ -1,4 +1,4 @@
-//! Local evidence for calibration, read by `calib feedback`: ~/.config/danlens/feedback.json (per
+//! Local evidence for calibration, read by `calib feedback`: ~/.config/osulens/feedback.json (per
 //! machine). An entry is a chart identity (sha256 of the file) at a rate; judgments compare two entries.
 use crate::paths;
 use crate::store::local_stamp;
