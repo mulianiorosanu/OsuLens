@@ -162,9 +162,13 @@ fn bars(names: &[(String, String)], sc: &Dict) -> Vec<(String, String, f64)> {
 pub const RANDOM_ESTIMATE: &str = "RD?";
 
 pub fn analyse(path: &Path, rate: f64, mods: &str, prm: &Params) -> Result<Analysis, String> {
+    analyse_with_rules(path, rate, mods, true, prm)
+}
+
+pub fn analyse_with_rules(path: &Path, rate: f64, mods: &str, lazer: bool, prm: &Params) -> Result<Analysis, String> {
     let plain = std::fs::read(path).map_err(|e| e.to_string())?;
     if ms_std::is_osu_standard(&plain) {
-        let rep = ms_std::analyze_bytes(&plain, rate, mods)?;
+        let rep = ms_std::analyze_bytes_with_rules(&plain, rate, mods, lazer)?;
         let span = rep.span;
         let timeline = rep.timeline.clone();
         let title = rep.title.clone();
@@ -290,6 +294,7 @@ pub struct Request {
     pub path: PathBuf,
     pub rate: f64,
     pub mods: String,
+    pub lazer: bool,
 }
 
 pub struct Done {
@@ -307,7 +312,7 @@ struct Slot {
 pub struct Viewer {
     slot: Mutex<Slot>,
     wake: Condvar,
-    memory: Mutex<VecDeque<(Option<std::time::SystemTime>, Arc<Analysis>)>>,
+    memory: Mutex<VecDeque<(Option<std::time::SystemTime>, bool, Arc<Analysis>)>>,
 }
 
 fn stamp(p: &Path) -> Option<std::time::SystemTime> {
@@ -318,10 +323,10 @@ impl Viewer {
     pub fn cached(&self, r: &Request) -> Option<Arc<Analysis>> {
         let mut memory = self.memory.lock().unwrap();
         let now = stamp(&r.path);
-        let at = memory.iter().position(|(at, a)| a.path == r.path && a.rate == r.rate && a.mods == r.mods && *at == now)?;
+        let at = memory.iter().position(|(at, lazer, a)| a.path == r.path && a.rate == r.rate && a.mods == r.mods && *at == now && (a.std_report.is_none() || *lazer == r.lazer))?;
         let hit = memory.remove(at)?;
         memory.push_back(hit.clone());
-        Some(hit.1)
+        Some(hit.2)
     }
 
     pub fn request(&self, r: Option<Request>) {
@@ -348,13 +353,13 @@ impl Viewer {
                 slot.pending.take().unwrap()
             };
             let before = stamp(&request.path);
-            let result = analyse(&request.path, ms_calc::py::round_digits(request.rate, 4), &request.mods, prm).map(Arc::new);
+            let result = analyse_with_rules(&request.path, ms_calc::py::round_digits(request.rate, 4), &request.mods, request.lazer, prm).map(Arc::new);
             if before != stamp(&request.path) {
                 continue; // the chart changed under the analysis: a later observation asks again
             }
             if let Ok(a) = &result {
                 let mut memory = self.memory.lock().unwrap();
-                memory.push_back((before, a.clone()));
+                memory.push_back((before, request.lazer, a.clone()));
                 if memory.len() > REMEMBERED {
                     memory.pop_front();
                 }
@@ -431,7 +436,7 @@ mod tests {
         write(&old, 80);
         write(&new, 90);
         let viewer = Arc::new(Viewer::default());
-        let request = |path: &PathBuf, generation| Request { generation, path: path.clone(), rate: 1., mods: String::new() };
+        let request = |path: &PathBuf, generation| Request { generation, path: path.clone(), rate: 1., mods: String::new(), lazer: true };
         viewer.request(Some(request(&old, 1)));
         viewer.request(Some(request(&new, 2))); // the viewer never got to the old one
         let (tx, rx) = channel();

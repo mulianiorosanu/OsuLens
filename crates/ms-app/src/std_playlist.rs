@@ -19,6 +19,16 @@ fn db_path() -> PathBuf {
     ms_data::paths::cache().join(DB_NAME)
 }
 
+fn with_std_db<T>(f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Option<T> {
+    static STD_DB: std::sync::Mutex<Option<Connection>> = std::sync::Mutex::new(None);
+    let mut guard = STD_DB.lock().ok()?;
+    if guard.is_none() {
+        *guard = open_std_db().ok();
+    }
+    let conn = guard.as_ref()?;
+    f(conn).ok()
+}
+
 fn open_std_db() -> rusqlite::Result<Connection> {
     let p = db_path();
     if let Some(parent) = p.parent() {
@@ -324,7 +334,7 @@ impl StdHistory {
     pub fn load() -> Self {
         let mut records = Vec::new();
         let mut top_plays = Vec::new();
-        if let Ok(conn) = open_std_db() {
+        with_std_db(|conn| {
             let existing: i64 = conn
                 .query_row("SELECT COUNT(*) FROM std_scores", [], |r| r.get(0))
                 .unwrap_or(0);
@@ -333,7 +343,7 @@ impl StdHistory {
                 if let Ok(raw) = std::fs::read_to_string(&legacy) {
                     if let Ok(old) = serde_json::from_str::<Vec<StdScoreRecord>>(&raw) {
                         for r in &old {
-                            let _ = insert_score(&conn, r);
+                            let _ = insert_score(conn, r);
                         }
                     }
                 }
@@ -379,13 +389,14 @@ impl StdHistory {
                     top_plays = rows.flatten().collect();
                 }
             }
-        }
+            Ok(())
+        });
         Self { records, top_plays, session_plays: 0, session_best_pp: None }
     }
 
     pub fn replace_top_plays(&mut self, mut plays: Vec<StdTopPlay>) {
         plays.sort_by(|a, b| b.pp.total_cmp(&a.pp));
-        if let Ok(conn) = open_std_db() {
+        with_std_db(|conn| {
             if let Ok(tx) = conn.unchecked_transaction() {
                 let _ = tx.execute("DELETE FROM std_top_plays", []);
                 for p in &plays {
@@ -397,7 +408,8 @@ impl StdHistory {
                 }
                 let _ = tx.commit();
             }
-        }
+            Ok(())
+        });
         self.top_plays = plays;
     }
 
@@ -435,9 +447,7 @@ impl StdHistory {
             ur: res.ur,
             played_at: ms_data::store::now() as i64,
         };
-        if let Ok(conn) = open_std_db() {
-            let _ = insert_score(&conn, &rec);
-        }
+        with_std_db(|conn| insert_score(conn, &rec));
         self.records.push(rec);
         if self.records.len() > HISTORY_LIMIT {
             let excess = self.records.len() - HISTORY_LIMIT;
@@ -518,7 +528,7 @@ impl Default for StdPlaylist {
 impl StdPlaylist {
     pub fn load() -> Self {
         let mut entries = Vec::new();
-        if let Ok(conn) = open_std_db() {
+        with_std_db(|conn| {
             let existing: i64 = conn
                 .query_row("SELECT COUNT(*) FROM std_maps", [], |r| r.get(0))
                 .unwrap_or(0);
@@ -571,7 +581,8 @@ impl StdPlaylist {
                     entries = rows.flatten().collect();
                 }
             }
-        }
+            Ok(())
+        });
         Self {
             entries,
             tab: StdTab::Pp,
@@ -682,14 +693,15 @@ impl StdPlaylist {
         if !self.dirty {
             return;
         }
-        if let Ok(conn) = open_std_db() {
+        with_std_db(|conn| {
             if let Ok(tx) = conn.unchecked_transaction() {
                 for e in &self.entries {
                     let _ = upsert_map(&tx, e);
                 }
                 let _ = tx.commit();
             }
-        }
+            Ok(())
+        });
         self.dirty = false;
     }
 
@@ -705,12 +717,12 @@ impl StdPlaylist {
                 && (existing.stars - next.stars).abs() < 1e-3
             {
                 existing.added_at = next.added_at;
-                if let Ok(conn) = open_std_db() {
-                    let _ = conn.execute(
+                with_std_db(|conn| {
+                    conn.execute(
                         "UPDATE std_maps SET added_at=?1 WHERE path=?2",
                         params![existing.added_at, existing.path.to_string_lossy().as_ref()],
-                    );
-                }
+                    )
+                });
                 return false;
             }
             let keep_path = existing.path.clone();
@@ -718,16 +730,12 @@ impl StdPlaylist {
             *existing = next.clone();
             existing.path = keep_path;
             existing.snoozed_until = keep_snooze;
-            if let Ok(conn) = open_std_db() {
-                let _ = upsert_map(&conn, existing);
-            }
+            with_std_db(|conn| upsert_map(conn, existing));
             return true;
         } else {
             self.entries.push(next.clone());
         }
-        if let Ok(conn) = open_std_db() {
-            let _ = upsert_map(&conn, &next);
-        }
+        with_std_db(|conn| upsert_map(conn, &next));
         true
     }
 
@@ -735,12 +743,12 @@ impl StdPlaylist {
         let before = self.entries.len();
         self.entries.retain(|e| &e.path != path);
         if self.entries.len() != before {
-            if let Ok(conn) = open_std_db() {
-                let _ = conn.execute(
+            with_std_db(|conn| {
+                conn.execute(
                     "DELETE FROM std_maps WHERE path=?1",
                     params![path.to_string_lossy().as_ref()],
-                );
-            }
+                )
+            });
         }
     }
 
@@ -791,12 +799,12 @@ impl StdPlaylist {
     pub fn snooze_12h(&mut self, path: &PathBuf) {
         if let Some(e) = self.entries.iter_mut().find(|e| &e.path == path) {
             e.snoozed_until = ms_data::store::now() as i64 + 12 * 3600;
-            if let Ok(conn) = open_std_db() {
-                let _ = conn.execute(
+            with_std_db(|conn| {
+                conn.execute(
                     "UPDATE std_maps SET snoozed_until=?1 WHERE path=?2",
                     params![e.snoozed_until, e.path.to_string_lossy().as_ref()],
-                );
-            }
+                )
+            });
         }
     }
 

@@ -735,8 +735,6 @@ mod tests {
         let at = |key: &str| db.query_row("SELECT data FROM feats WHERE key=?", [key], |r| r.get::<_, Vec<u8>>(0)).unwrap();
         for (key, keys) in [("a@1.000", 10), ("c@1.000", 7)] {
             let Val::Dict(moved) = crate::codec::decode(&at(&format!("{key}|new"))).unwrap() else { panic!() };
-            let mut cf = [0.; 12];
-            (cf[1], cf[6]) = (0.95, 0.3);
             // Not the stored 5 times a ratio: what `after` rates these inputs, as a fresh analysis would (the ratio kept old
             // calibrations' shifts when "before" wasn't the old calibration, 2026-11-04).
             let want = ms_calc::model::final_rating(&after, keys, 8., moved.dict("execution"));

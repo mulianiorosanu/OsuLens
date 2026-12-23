@@ -606,7 +606,7 @@ fn a_late_result_for_another_chart_cannot_replace_the_settled_one() {
     a.refresh();
     let done = |generation, path: &PathBuf| {
         let result = viewer::analyse(path, 1., "", &standard_params()).map(Arc::new);
-        viewer::Done { request: viewer::Request { generation, path: path.clone(), rate: 1., mods: String::new() }, result }
+        viewer::Done { request: viewer::Request { generation, path: path.clone(), rate: 1., mods: String::new(), lazer: true }, result }
     };
     a.on_analysed(done(a.generation, &first));
     assert!(a.shown.is_some() && a.pending.is_none());
@@ -643,7 +643,7 @@ fn clicking_the_title_copies_its_search_text_and_says_so() {
     a.refresh();
     let result = viewer::analyse(&file, 1., "", &standard_params()).map(Arc::new);
     let generation = a.generation;
-    a.on_analysed(viewer::Done { request: viewer::Request { generation, path: file, rate: 1., mods: String::new() }, result });
+    a.on_analysed(viewer::Done { request: viewer::Request { generation, path: file, rate: 1., mods: String::new(), lazer: true }, result });
     let mut h = Harness::builder().with_size(egui::vec2(430., 300.)).allow_missing_glyphs().with_context_setup(crate::theme::apply).build_ui_state(|ui, a: &mut App| a.main_ui(ui), a);
     h.step();
     assert!(h.query_by_label_contains("Copied").is_none());
@@ -712,7 +712,7 @@ fn stats_open_on_the_selected_maps_keymode_and_remember_the_last_one() {
     a.refresh();
     let result = viewer::analyse(&file, 1., "", &standard_params()).map(Arc::new);
     let generation = a.generation;
-    a.on_analysed(viewer::Done { request: viewer::Request { generation, path: file, rate: 1., mods: String::new() }, result });
+    a.on_analysed(viewer::Done { request: viewer::Request { generation, path: file, rate: 1., mods: String::new(), lazer: true }, result });
     a.set_stats(true);
     assert_eq!(a.s.stats_keys, Some(7));
     let back = Settings::from_json(&a.s.to_json());

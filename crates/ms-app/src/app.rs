@@ -790,7 +790,7 @@ impl App {
                     .and_then(|s| s.to_str())
                     .and_then(|sha| self.db.query_row("SELECT md5 FROM installed WHERE sha256 = ?1", [sha], |r| r.get::<_, String>(0)).ok());
                 self.backdrop.want_with_md5(&path, md5);
-                let request = viewer::Request { generation: self.generation, path: path.clone(), rate, mods };
+                let request = viewer::Request { generation: self.generation, path: path.clone(), rate, mods, lazer: self.units.client != "stable" };
                 match self.viewer.cached(&request) {
                     Some(hit) => {
                         self.viewer.request(None);
