@@ -107,6 +107,7 @@ impl Tracker {
         if let Some(game) = d["folders"]["game"].as_str().filter(|g| !g.is_empty() && self.stable_game.as_deref() != Some(*g)) {
             ms_data::paths::remember_stable(game);
             self.stable_game = Some(game.to_string());
+            self.stable_root = None;
         }
         // The chart's .osu linked into stable_store under its SHA-256 (tosu under Wine can report a Songs folder that only
         // exists inside Wine).
@@ -285,7 +286,7 @@ impl LogTail {
 
     fn poll(&mut self, client: &str, tx: &Sender<Event>) -> Obs {
         if client == "stable" {
-            return Obs { note: "Waiting for osu!: start it and select a mania map".into(), ..Obs::default() };
+            return Obs { note: "Waiting for osu!: start it and select a standard or mania map".into(), ..Obs::default() };
         }
         if !game_running("lazer") { // an old log is not a live selection
             (self.log, self.display) = (None, None);

@@ -4943,6 +4943,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "image",
+ "md5",
  "ms-calc",
  "ms-dan",
  "ms-data",

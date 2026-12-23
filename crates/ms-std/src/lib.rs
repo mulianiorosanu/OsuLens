@@ -422,8 +422,13 @@ fn classify_skills(r: &StdReport, times: &[f64], rate: f64) -> (String, Vec<Skil
     (primary, skills, summary_tags)
 }
 
-/// Run full osu!standard analysis on raw `.osu` bytes at `rate` with optional `mods` tag.
+/// Run full osu!standard analysis on raw `.osu` bytes at `rate` with optional `mods` tag using lazer rules.
 pub fn analyze_bytes(data: &[u8], rate: f64, mods: &str) -> Result<StdReport, String> {
+    analyze_bytes_with_rules(data, rate, mods, true)
+}
+
+/// Run full osu!standard analysis on raw `.osu` bytes at `rate` with optional `mods` tag and explicit client ruleset.
+pub fn analyze_bytes_with_rules(data: &[u8], rate: f64, mods: &str, lazer: bool) -> Result<StdReport, String> {
     if !is_osu_standard(data) {
         return Err("not an osu!standard beatmap".into());
     }
@@ -435,7 +440,7 @@ pub fn analyze_bytes(data: &[u8], rate: f64, mods: &str) -> Result<StdReport, St
 
     let (eff_rate, bits, custom_rate) = resolve_mods_and_rate(rate, mods);
 
-    let mut diff = Difficulty::new().mods(bits).lazer(true);
+    let mut diff = Difficulty::new().mods(bits).lazer(lazer);
     if custom_rate {
         diff = diff.clock_rate(eff_rate);
     }
@@ -449,7 +454,7 @@ pub fn analyze_bytes(data: &[u8], rate: f64, mods: &str) -> Result<StdReport, St
         .iter()
         .map(|&acc| {
             let mut perf = Performance::new(DifficultyAttributes::Osu(attrs.clone()))
-                .lazer(true)
+                .lazer(lazer)
                 .mods(bits)
                 .accuracy(acc);
             if custom_rate {
@@ -473,13 +478,13 @@ pub fn analyze_bytes(data: &[u8], rate: f64, mods: &str) -> Result<StdReport, St
         .iter()
         .filter_map(|&(tag, label)| {
             let b = mods_bits(tag);
-            let a = match Difficulty::new().mods(b).lazer(true).calculate(&map) {
+            let a = match Difficulty::new().mods(b).lazer(lazer).calculate(&map) {
                 DifficultyAttributes::Osu(a) => a,
                 _ => return None,
             };
             let stars = a.stars;
             let ss_pp = match Performance::new(DifficultyAttributes::Osu(a))
-                .lazer(true)
+                .lazer(lazer)
                 .mods(b)
                 .accuracy(100.0)
                 .calculate()
@@ -580,11 +585,26 @@ pub struct PlayPp {
     pub map_max_combo: u32,
 }
 
-/// Compute official rosu-pp performance points for a completed osu!standard play.
+/// Compute official rosu-pp performance points for a completed osu!standard play using lazer rules.
 pub fn compute_play_pp(
     data: &[u8],
     rate: f64,
     mods: &str,
+    n300: u32,
+    n100: u32,
+    n50: u32,
+    n_miss: u32,
+    max_combo: u32,
+) -> Result<PlayPp, String> {
+    compute_play_pp_with_rules(data, rate, mods, true, n300, n100, n50, n_miss, max_combo)
+}
+
+/// Compute official rosu-pp performance points for a completed osu!standard play with explicit client ruleset.
+pub fn compute_play_pp_with_rules(
+    data: &[u8],
+    rate: f64,
+    mods: &str,
+    lazer: bool,
     n300: u32,
     n100: u32,
     n50: u32,
@@ -597,7 +617,7 @@ pub fn compute_play_pp(
     }
     let (eff_rate, bits, custom_rate) = resolve_mods_and_rate(rate, mods);
 
-    let mut diff = Difficulty::new().mods(bits).lazer(true);
+    let mut diff = Difficulty::new().mods(bits).lazer(lazer);
     if custom_rate {
         diff = diff.clock_rate(eff_rate);
     }
@@ -607,7 +627,7 @@ pub fn compute_play_pp(
     };
 
     let mut perf = Performance::new(DifficultyAttributes::Osu(attrs.clone()))
-        .lazer(true)
+        .lazer(lazer)
         .mods(bits)
         .n300(n300)
         .n100(n100)
@@ -626,7 +646,7 @@ pub fn compute_play_pp(
         pp
     } else {
         let mut fc_perf = Performance::new(DifficultyAttributes::Osu(attrs.clone()))
-            .lazer(true)
+            .lazer(lazer)
             .mods(bits)
             .n300(n300.saturating_add(n_miss))
             .n100(n100)

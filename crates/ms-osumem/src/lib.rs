@@ -120,6 +120,11 @@ impl Reader {
 
     /// None: no game this reader can follow. A failed read mid-load repeats the last frame, as tosu keeps its last state.
     pub fn poll(&mut self, prefer: &str) -> Option<Value> {
+        if self.game.is_some() && !prefer.is_empty() && self.client != prefer {
+            if running().iter().any(|g| g.0 == prefer) {
+                (self.game, self.time, self.chart, self.last, self.tried) = (None, None, None, None, None);
+            }
+        }
         if self.game.is_none() {
             self.attach(prefer);
         }

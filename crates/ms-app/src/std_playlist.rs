@@ -693,11 +693,14 @@ impl StdPlaylist {
         self.dirty = false;
     }
 
-    /// Insert or update an entry for `(path, mods, rate)`. Returns true if changed.
+    /// Insert or update an entry for `(path, mods, rate)`, deduplicating across stable/lazer by `bid` when present.
     pub fn record(&mut self, path: PathBuf, rep: &StdReport) -> bool {
         let next = StdPlaylistEntry::from_report(path.clone(), rep);
-        if let Some(existing) = self.entries.iter_mut().find(|e| e.path == path) {
-            if (existing.rate - next.rate).abs() < 1e-3
+        if let Some(existing) = self.entries.iter_mut().find(|e| {
+            e.path == path || (next.bid.is_some_and(|b| b > 0) && e.bid == next.bid)
+        }) {
+            if existing.path == path
+                && (existing.rate - next.rate).abs() < 1e-3
                 && existing.mods == next.mods
                 && (existing.stars - next.stars).abs() < 1e-3
             {
@@ -710,7 +713,15 @@ impl StdPlaylist {
                 }
                 return false;
             }
+            let keep_path = existing.path.clone();
+            let keep_snooze = existing.snoozed_until;
             *existing = next.clone();
+            existing.path = keep_path;
+            existing.snoozed_until = keep_snooze;
+            if let Ok(conn) = open_std_db() {
+                let _ = upsert_map(&conn, existing);
+            }
+            return true;
         } else {
             self.entries.push(next.clone());
         }
@@ -789,9 +800,11 @@ impl StdPlaylist {
         }
     }
 
-    /// Insert an entry from a background library scan without overwriting an existing entry.
+    /// Insert an entry from a background library scan without overwriting an existing entry (deduping by path or `bid`).
     pub fn insert_scanned(&mut self, entry: StdPlaylistEntry) {
-        if !self.entries.iter().any(|e| e.path == entry.path) {
+        if !self.entries.iter().any(|e| {
+            e.path == entry.path || (entry.bid.is_some_and(|b| b > 0) && e.bid == entry.bid)
+        }) {
             self.entries.push(entry);
             self.dirty = true;
         }
@@ -867,24 +880,49 @@ impl App {
             .iter()
             .map(|p| (p.bid, p.pp))
             .collect();
-        // Build O(1) PB lookup map once per frame instead of linear-scanning std_history per row.
+        // Build O(1) PB lookup maps keyed by path AND by bid (so stable/lazer PBs match across different paths).
+        let path_to_bid: std::collections::HashMap<&std::path::Path, i64> = self
+            .std_playlist
+            .entries
+            .iter()
+            .filter_map(|e| e.bid.filter(|&b| b > 0).map(|b| (e.path.as_path(), b)))
+            .collect();
+        let better_pb = |r: &StdScoreRecord, cur: &StdScoreRecord| {
+            r.pp.unwrap_or(-1.0)
+                .total_cmp(&cur.pp.unwrap_or(-1.0))
+                .then_with(|| r.accuracy.total_cmp(&cur.accuracy))
+                .is_gt()
+        };
         let mut pb_map: std::collections::HashMap<&std::path::Path, &StdScoreRecord> =
+            std::collections::HashMap::with_capacity(self.std_history.records.len().min(512));
+        let mut pb_by_bid: std::collections::HashMap<i64, &StdScoreRecord> =
             std::collections::HashMap::with_capacity(self.std_history.records.len().min(512));
         for r in &self.std_history.records {
             pb_map
                 .entry(r.path.as_path())
                 .and_modify(|cur| {
-                    let better = r
-                        .pp
-                        .unwrap_or(-1.0)
-                        .total_cmp(&cur.pp.unwrap_or(-1.0))
-                        .then_with(|| r.accuracy.total_cmp(&cur.accuracy));
-                    if better.is_gt() {
+                    if better_pb(r, cur) {
                         *cur = r;
                     }
                 })
                 .or_insert(r);
+            if let Some(&bid) = path_to_bid.get(r.path.as_path()) {
+                pb_by_bid
+                    .entry(bid)
+                    .and_modify(|cur| {
+                        if better_pb(r, cur) {
+                            *cur = r;
+                        }
+                    })
+                    .or_insert(r);
+            }
         }
+        let lookup_pb = |e: &StdPlaylistEntry| -> Option<&StdScoreRecord> {
+            pb_map
+                .get(e.path.as_path())
+                .copied()
+                .or_else(|| e.bid.filter(|&b| b > 0).and_then(|b| pb_by_bid.get(&b).copied()))
+        };
         // Auto-sync online osu!standard top 100 plays once when opening the playlist if none are cached yet.
         if self.std_history.top_plays.is_empty()
             && !self.std_playlist.syncing_top
@@ -910,7 +948,7 @@ impl App {
                 .filtered_indices()
                 .into_iter()
                 .filter(|&i| {
-                    let played = pb_map.contains_key(pl.entries[i].path.as_path());
+                    let played = lookup_pb(&pl.entries[i]).is_some();
                     match pl.played_filter {
                         PlayedFilter::All => true,
                         PlayedFilter::Played => played,
@@ -923,7 +961,7 @@ impl App {
                     }
                     let e = &pl.entries[i];
                     let (_, eff_ss) = e.for_mod(&active_mod);
-                    if let Some(pb_pp) = pb_map.get(e.path.as_path()).and_then(|pb| pb.pp) {
+                    if let Some(pb_pp) = lookup_pb(e).and_then(|pb| pb.pp) {
                         if eff_ss > 0.0 && pb_pp >= eff_ss * 0.99 {
                             return false;
                         }
@@ -1400,7 +1438,7 @@ impl App {
                 for &idx in indices.iter().take(cap) {
                     let e = &self.std_playlist.entries[idx];
                     let (eff_sr, eff_ss) = e.for_mod(&active_mod);
-                    let pb_opt = pb_map.get(e.path.as_path()).copied();
+                    let pb_opt = lookup_pb(e);
                     let is_picked = self.std_playlist.last_picked.as_ref() == Some(&e.path);
                     let row_bg = self.card_bgs.get_by_path(&e.path).cloned();
                     let row = ui.scope_builder(egui::UiBuilder::new().id_salt(("std-row", idx)).sense(Sense::click()), |ui| {

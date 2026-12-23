@@ -680,10 +680,11 @@ impl App {
             let mut result = StdResult { path: path.clone(), accuracy, rank, mods: mods.clone(), combo, max_combo: 0, n300, n100, n50, n_miss, play_pp: None, pp_error: None, ur, mean_ms };
             self.std_result = Some(result.clone());
             self.session_plays = self.session_plays.saturating_add(1);
+            let is_lazer = score["client"].as_str() != Some("stable");
             if let Some(bytes) = bytes {
                 let mail = self.mail.clone();
                 std::thread::spawn(move || {
-                    match ms_std::compute_play_pp(&bytes, rate, &mods, n300, n100, n50, n_miss, combo) {
+                    match ms_std::compute_play_pp_with_rules(&bytes, rate, &mods, is_lazer, n300, n100, n50, n_miss, combo) {
                         Ok(p) => {
                             result.max_combo = p.map_max_combo;
                             result.play_pp = Some(p);

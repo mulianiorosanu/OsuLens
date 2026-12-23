@@ -218,7 +218,25 @@ impl CardBgs {
                     let found = req
                         .path
                         .as_deref()
-                        .and_then(|p| find(p, &mut realm))
+                        .and_then(|p| {
+                            find(p, &mut realm).or_else(|| {
+                                // Resolve content-addressed stable blob paths (`stable/files/a/ab/<sha256>`) via osu!.db or Songs.
+                                let data = std::fs::read(p).or_else(|_| std::fs::read(paths::long_path(p))).ok()?;
+                                let md5 = format!("{:x}", md5::compute(&data));
+                                if let Some(real_osu) = stable.chart_path(&md5) {
+                                    if let Some(bg) = find(&real_osu, &mut realm) {
+                                        return Some(bg);
+                                    }
+                                }
+                                let text = String::from_utf8_lossy(&data);
+                                let set_id = beatmap_set_id(&text);
+                                let bg = named(&text);
+                                if set_id.is_some() || bg.is_some() {
+                                    return find_in_stable_songs(set_id, bg.as_deref());
+                                }
+                                None
+                            })
+                        })
                         .or_else(|| find_pick(req.sha.as_deref(), req.md5.as_deref(), &mut realm, &mut stable))
                         .or_else(|| req.set_id.and_then(|id| find_in_stable_songs(Some(id), None)));
                     let img = found
