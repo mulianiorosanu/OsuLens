@@ -35,7 +35,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("tosu.exe");
         assert_eq!(overlay_dir(&exe), dir.join("static/OsuLens"), "no tosu.env");
-        for (line, folder) in [("STATIC_FOLDER_PATH=./static", dir.join("static")), ("STATIC_FOLDER_PATH=.\\static", dir.join("static")), ("STATIC_FOLDER_PATH=counters", dir.join("counters")), ("STATIC_FOLDER_PATH=/srv/pages", "/srv/pages".into())] {
+        let abs = if cfg!(windows) { r"C:\srv\pages" } else { "/srv/pages" };
+        for (line, folder) in [("STATIC_FOLDER_PATH=./static", dir.join("static")), ("STATIC_FOLDER_PATH=.\\static", dir.join("static")), ("STATIC_FOLDER_PATH=counters", dir.join("counters")), (&format!("STATIC_FOLDER_PATH={abs}"), PathBuf::from(abs))] {
             std::fs::write(dir.join("tosu.env"), format!("POLL_RATE=100\n{line}\n")).unwrap();
             assert_eq!(overlay_dir(&exe), folder.join("OsuLens"), "{line}");
         }
