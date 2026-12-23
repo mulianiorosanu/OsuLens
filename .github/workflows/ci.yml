@@ -14,5 +14,5 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check workspace
         run: cargo check --workspace
-      - name: Test ms-dan
-        run: cargo test -p ms-dan
+      - name: Test ms-dan and ms-std
+        run: cargo test -p ms-dan -p ms-std

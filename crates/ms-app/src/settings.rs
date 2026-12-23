@@ -548,7 +548,7 @@ impl Ui {
                         pl_sort: ss("pl_sort", "recommended"),
                         pl_skill: ss("pl_skill", "All"),
                         pl_min_sr: sd["pl_min_sr"].as_f64().unwrap_or(0.0).clamp(0.0, 12.0),
-                        pl_max_sr: sd["pl_max_sr"].as_f64().unwrap_or(12.0).clamp(0.0, 12.0),
+                        pl_max_sr: sd["pl_max_sr"].as_f64().unwrap_or(12.0).clamp(0.0, 20.0),
                         pl_played: ss("pl_played", "all"),
                         pl_random: sf("pl_random", false),
                     }

@@ -269,7 +269,7 @@ fn side_by_side(args: &[String]) -> i32 {
         return 1;
     }
     let spawn = |bin: &std::ffi::OsStr, rec: &std::path::Path| std::process::Command::new(bin).env("OSULENS_REC", rec).spawn();
-    let me = std::env::current_exe().map(|p| p.into_os_string()).unwrap_or_else(|_| "danlens".into());
+    let me = std::env::current_exe().map(|p| p.into_os_string()).unwrap_or_else(|_| "osulens".into());
     match (spawn(old.as_ref(), &copy), spawn(&me, &real)) {
         (Ok(mut a), Ok(mut b)) => {
             let _ = (a.wait(), b.wait());

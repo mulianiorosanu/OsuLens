@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 // catboy.best first: measured 2026-11-11 first byte 0.2 s and 10.8 MB/s vs osu.direct 1.2–2 s and 8.2 MB/s, and osu.direct
 // answered 503 on a set catboy served. osu.direct only when catboy fails.
 const MIRRORS: [&str; 2] = ["https://catboy.best/d/", "https://osu.direct/api/d/"];
-const UA: &str = "danlens/1.0 (personal osu!mania practice recommender)";
+const UA: &str = "osulens/1.0 (personal osu!mania practice recommender)";
 const CONFIRM: Duration = Duration::from_secs(10);
 /// A running lazer imports in a queue: a website set of 100+ charts goes first and took 23 s before its convert landed
 /// (user 2026-11-30, Pike's 7K Piano Pack), so CONFIRM only ends the wait when osu! isn't running.

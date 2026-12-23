@@ -24,7 +24,7 @@ const SEARCH: &str = "https://osu.direct/api/v2/search?mode=3&amount=100&sort=la
 // osu.direct first; ppy only for what the mirror lacks, slowly: both laptops share the home IP that the client uses,
 // so a throttled IP at ppy would hurt play (user concern 2026-09-30).
 pub const FILES: [(&str, f64); 2] = [("https://osu.direct/api/osu/", 0.6), ("https://osu.ppy.sh/osu/", 3.)];
-const UA: &str = "danlens/1.0 (personal osu!mania practice recommender)";
+const UA: &str = "osulens/1.0 (personal osu! practice recommender)";
 // Listing order: ranked, approved, qualified, loved, then pending, wip, graveyard. Ranked first: the graveyard is most of
 // the ~100k mania sets (user 2026-11-06: "the search currently goes through like 100k maps … it searches non-ranked too").
 const STATUSES: [i64; 7] = [1, 2, 3, 4, 0, -1, -2];

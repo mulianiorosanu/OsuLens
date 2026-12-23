@@ -396,7 +396,7 @@ pub fn import_library(db: &Db, client: &str) -> R<Imported> {
 }
 
 fn website(url: &str) -> R<(String, String)> {
-    let reply = ureq::get(url).set("User-Agent", "danlens (personal practice tool)").set("Accept", "application/json").timeout(std::time::Duration::from_secs(20)).call().map_err(|e| e.to_string())?;
+    let reply = ureq::get(url).set("User-Agent", "osulens (personal practice tool)").set("Accept", "application/json").timeout(std::time::Duration::from_secs(20)).call().map_err(|e| e.to_string())?;
     let last = reply.get_url().to_string();
     Ok((last, reply.into_string().map_err(|e| e.to_string())?))
 }

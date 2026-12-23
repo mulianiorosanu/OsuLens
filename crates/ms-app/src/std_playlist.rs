@@ -1165,8 +1165,12 @@ impl App {
             * 10.0)
             .ceil()
             / 10.0;
-        let sr_ceil = max_recorded_sr.max(1.0);
-        if self.std_playlist.max_sr > sr_ceil {
+        let sr_ceil = if self.std_playlist.entries.is_empty() {
+            12.0
+        } else {
+            max_recorded_sr.max(1.0)
+        };
+        if !self.std_playlist.entries.is_empty() && self.std_playlist.max_sr > sr_ceil {
             self.std_playlist.max_sr = sr_ceil;
         }
         ui.horizontal(|ui| {
@@ -1340,8 +1344,10 @@ impl App {
                     });
                 });
                 ui.horizontal(|ui| {
-                    let eff_bpm = if active_mod == "DT" { e.bpm_main * 1.5 } else { e.bpm_main };
-                    let eff_len = if active_mod == "DT" { e.drain_secs / 1.5 } else { e.drain_secs };
+                    let base_rate = if e.rate > 0.05 { e.rate } else { 1.0 };
+                    let target_rate = if active_mod == "DT" { 1.5 } else { 1.0 };
+                    let eff_bpm = (e.bpm_main / base_rate) * target_rate;
+                    let eff_len = (e.drain_secs * base_rate) / target_rate;
                     let mod_prefix = if active_mod != "NM" { format!("{active_mod} · ") } else { String::new() };
                     let meta = if self.std_playlist.tab == StdTab::Pp {
                         format!("{mod_prefix}{} · AR {:.1} · {:.0} BPM", e.primary_skill, e.ar, eff_bpm)
@@ -1376,7 +1382,7 @@ impl App {
             theme::card(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = px(4.);
                 ui.label(RichText::new("Your osu!standard playlist is empty").strong().color(TEXT));
-                theme::dim(ui, "Select standard maps in osu! to automatically add them here (stored separately in std_playlist.json so mania ratings and playlists stay isolated).");
+                theme::dim(ui, "Select standard maps in osu! to automatically add them here (stored separately in std.db so mania ratings and playlists stay isolated).");
             });
         } else if indices.is_empty() {
             theme::card(ui, |ui| {
@@ -1456,8 +1462,10 @@ impl App {
                             });
                             // Row 2: metadata on left, PB / mods / Web / × right-aligned.
                             ui.horizontal(|ui| {
-                                let eff_bpm = if active_mod == "DT" { e.bpm_main * 1.5 } else { e.bpm_main };
-                                let eff_len = if active_mod == "DT" { e.drain_secs / 1.5 } else { e.drain_secs };
+                                let base_rate = if e.rate > 0.05 { e.rate } else { 1.0 };
+                                let target_rate = if active_mod == "DT" { 1.5 } else { 1.0 };
+                                let eff_bpm = (e.bpm_main / base_rate) * target_rate;
+                                let eff_len = (e.drain_secs * base_rate) / target_rate;
                                 let mod_prefix = if active_mod != "NM" { format!("{active_mod} · ") } else { String::new() };
                                 let meta = if self.std_playlist.tab == StdTab::Pp {
                                     format!("{mod_prefix}{} · AR {:.1} · {:.0} BPM", e.primary_skill, e.ar, eff_bpm)
@@ -1826,6 +1834,7 @@ impl App {
                     let resp = ureq::get(&url)
                         .set("User-Agent", "osulens/1.0")
                         .set("Accept", "application/json")
+                        .timeout(std::time::Duration::from_secs(20))
                         .call()
                         .map_err(|e| e.to_string())?;
                     let body = resp.into_string().map_err(|e| e.to_string())?;

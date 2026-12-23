@@ -45,7 +45,7 @@ pub fn deferred(ctx: &egui::Context, app: &std::sync::Arc<std::sync::Mutex<App>>
 }
 
 fn builder(ctx: &egui::Context, title: &str, size: [f32; 2], above: bool) -> ViewportBuilder {
-    let builder = ViewportBuilder::default().with_title(title).with_inner_size(theme::window_in(ctx, size)).with_app_id("danlens");
+    let builder = ViewportBuilder::default().with_title(title).with_inner_size(theme::window_in(ctx, size)).with_app_id("osulens");
     if above { builder.with_always_on_top() } else { builder }
 }
 
@@ -314,13 +314,13 @@ impl App {
             theme::dim(ui, "Loading…"); // read off this thread: `web_show` brings it
             return;
         }
-        ui.label("Website maps: maps you don't have, from osu.direct, for the NPS and Skills lists.").on_hover_text("Downloads the chart text only (no audio) and analyses it at low priority; Next offers the download in osu!. Closing DanLens pauses it; it continues the next time you open the app.");
+        ui.label("Website maps: maps you don't have, from osu.direct, for the NPS and Skills lists.").on_hover_text("Downloads the chart text only (no audio) and analyses it at low priority; Next offers the download in osu!. Closing OsuLens pauses it; it continues the next time you open the app.");
         let mut auto = kv_get(&self.db, ms_rec::worker::AUTO_DOWNLOAD).and_then(|v| v.as_bool()).unwrap_or(true);
         if theme::checkbox(ui, &mut auto, "Next downloads website maps into osu!").on_hover_text("On: a picked website map or website convert is downloaded and imported into osu! by itself.\nOff: Next opens the map in osu! so you can look at it first; a website convert opens its original, then Settings → Convert this map adds the convert.").changed() {
             let _ = ms_data::store::kv_set(&self.db, ms_rec::worker::AUTO_DOWNLOAD, &Value::Bool(auto));
         }
         let mut prefetch = kv_get(&self.db, ms_rec::worker::PREFETCH_WEB).and_then(|v| v.as_bool()).unwrap_or(true);
-        if theme::checkbox(ui, &mut prefetch, "Pre-download next website map before clicking Next").on_hover_text("On: DanLens downloads the upcoming website map in the background so Next feels instant.\nOff: only starts downloading a website map after you click Next.").changed() {
+        if theme::checkbox(ui, &mut prefetch, "Pre-download next website map before clicking Next").on_hover_text("On: OsuLens downloads the upcoming website map in the background so Next feels instant.\nOff: only starts downloading a website map after you click Next.").changed() {
             let _ = ms_data::store::kv_set(&self.db, ms_rec::worker::PREFETCH_WEB, &Value::Bool(prefetch));
         }
         let mut ranked = kv_get(&self.db, ms_rec::worker::AUTO_RANKED).and_then(|v| v.as_bool()).unwrap_or(false);
@@ -528,7 +528,7 @@ impl App {
             self.request_save();
         }
         let mut above = self.s.keep_above;
-        if theme::checkbox(ui, &mut above, "Always on top").on_hover_text("Keep DanLens and the playlist above other windows. Not above exclusive fullscreen; for that add DanLens to tosu's in-game overlay.").changed() {
+        if theme::checkbox(ui, &mut above, "Always on top").on_hover_text("Keep OsuLens and the playlist above other windows. Not above exclusive fullscreen; for that add OsuLens to tosu's in-game overlay.").changed() {
             self.s.keep_above = above;
             self.request_save();
             ui.ctx().send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::WindowLevel(level(above)));
@@ -539,7 +539,7 @@ impl App {
         }
         if cfg!(windows) {
             let mut on = self.s.overlay;
-            if theme::checkbox(ui, &mut on, "DanLens in your tosu overlay").on_hover_text("If you run tosu yourself: DanLens adds its page there. In osu! press Ctrl+Shift+Space, right-click, add DanLens, then press Ctrl+Shift+Space again.").changed() {
+            if theme::checkbox(ui, &mut on, "OsuLens in your tosu overlay").on_hover_text("If you run tosu yourself: OsuLens adds its page there. In osu! press Ctrl+Shift+Space, right-click, add OsuLens, then press Ctrl+Shift+Space again.").changed() {
                 self.toggle_overlay(on);
             }
         }
@@ -726,7 +726,7 @@ impl App {
     }
 
     fn profile_ui(&mut self, ui: &mut Ui) {
-        ui.label("Your osu! username or profile number. DanLens reads your public top 100 mania plays so PP suggestions know your bests. Empty = off.");
+        ui.label("Your osu! username or profile number. OsuLens reads your public top 100 plays so PP suggestions know your bests. Empty = off.");
         let edit = ui.text_edit_singleline(&mut self.open.profile_text);
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let first = self.open.profile == Some(true);
@@ -793,8 +793,8 @@ impl App {
         }
         let mut open: Vec<(ViewportId, ViewportBuilder, fn(&mut App, &mut Ui))> = Vec::new();
         if self.open.profile == Some(true) {
-            open.push((side_id("profile"), builder(ctx, "Welcome to DanLens", [380., 150.], above), |a, ui| {
-                if side(ui, "Welcome to DanLens", |ui| a.profile_ui(ui)) {
+            open.push((side_id("profile"), builder(ctx, "Welcome to OsuLens", [380., 150.], above), |a, ui| {
+                if side(ui, "Welcome to OsuLens", |ui| a.profile_ui(ui)) {
                     a.open.profile = None;
                 }
             }));

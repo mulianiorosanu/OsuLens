@@ -126,7 +126,7 @@ fn stable_library_scores_replays_and_units() {
     std::fs::write(root.join("scores.db"), scores_db(&md5, &[("me", stats, 812345, 64, 1_700_000_000, 0), ("me", stats, 700000, 0, 1_700_000_100, 0)])).unwrap();
     std::env::set_var("HOME", tmp.join("home"));
     std::env::set_var("XDG_DATA_HOME", tmp.join("home/.local/share"));
-    std::env::set_var("DANLENS_DATA", tmp.join("data"));
+    std::env::set_var("OSULENS_DATA", tmp.join("data"));
     std::env::set_var("STABLE_DATA", &root);
     let db = connect(&tmp.join("rec.db")).unwrap();
 

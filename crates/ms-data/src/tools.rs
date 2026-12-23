@@ -1,13 +1,13 @@
-//! DanLens's page in a tosu the player runs themselves.
+//! OsuLens's page in a tosu the player runs themselves.
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// The DanLens page of the tosu at `exe`, by tosu's own rule (getStaticPath): tosu.env's STATIC_FOLDER_PATH, and its
+/// The OsuLens page of the tosu at `exe`, by tosu's own rule (getStaticPath): tosu.env's STATIC_FOLDER_PATH, and its
 /// default ./static means the folder beside the program.
 pub fn overlay_dir(exe: &Path) -> PathBuf {
     let env = std::fs::read_to_string(exe.with_file_name("tosu.env")).unwrap_or_default();
     let set = env.lines().find_map(|l| l.strip_prefix("STATIC_FOLDER_PATH=")).map(str::trim).filter(|v| !matches!(*v, "" | "./static" | ".\\static"));
-    exe.with_file_name(set.unwrap_or("static")).join("DanLens")
+    exe.with_file_name(set.unwrap_or("static")).join("OsuLens")
 }
 
 pub fn install_overlay(dir: &Path) -> std::io::Result<()> {
@@ -34,10 +34,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ms-static-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("tosu.exe");
-        assert_eq!(overlay_dir(&exe), dir.join("static/DanLens"), "no tosu.env");
+        assert_eq!(overlay_dir(&exe), dir.join("static/OsuLens"), "no tosu.env");
         for (line, folder) in [("STATIC_FOLDER_PATH=./static", dir.join("static")), ("STATIC_FOLDER_PATH=.\\static", dir.join("static")), ("STATIC_FOLDER_PATH=counters", dir.join("counters")), ("STATIC_FOLDER_PATH=/srv/pages", "/srv/pages".into())] {
             std::fs::write(dir.join("tosu.env"), format!("POLL_RATE=100\n{line}\n")).unwrap();
-            assert_eq!(overlay_dir(&exe), folder.join("DanLens"), "{line}");
+            assert_eq!(overlay_dir(&exe), folder.join("OsuLens"), "{line}");
         }
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -1,9 +1,9 @@
 <!doctype html>
-<!-- DanLens's main window for tosu's in-game overlay: state.json comes from the app, playback from tosu. -->
+<!-- OsuLens's main window for tosu's in-game overlay: state.json comes from the app, playback from tosu. -->
 <html>
 <head>
 <meta charset="utf-8">
-<title>DanLens</title>
+<title>OsuLens</title>
 <style>
   html, body { margin: 0; background: transparent; }
   #card { width: 400px; padding: 10px; color: #eff0f1; font: 13px "Segoe UI", "Liberation Sans", Arial, sans-serif;
@@ -177,7 +177,7 @@
     try {
       const reply = await fetch(`state.json?${Date.now()}`, { cache: 'no-store' });
       if (reply.ok) show(await reply.json());
-    } catch (e) { /* DanLens has not written one yet */ }
+    } catch (e) { /* OsuLens has not written one yet */ }
   }
 
   function connect() {

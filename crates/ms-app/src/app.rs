@@ -662,9 +662,9 @@ impl App {
             .map(|arr| arr.iter().filter_map(Value::as_f64).collect::<Vec<_>>())
             .and_then(|v| crate::timing_stats::TimingStats::from_errors(&v));
         // Intercept osu!standard scores so they show live PP & stats in stdview without polluting mania's DB.
-        let bytes = std::fs::read(&path).ok();
-        let is_std = bytes.as_deref().is_some_and(ms_std::is_osu_standard);
+        let is_std = ms_std::read_osu_mode(&path) == Some(0);
         if is_std {
+            let bytes = std::fs::read(&path).ok();
             let hits = &score["hits"];
             let n300 = hits["300"].as_u64().unwrap_or(0) as u32;
             let n100 = hits["100"].as_u64().unwrap_or(0) as u32;
@@ -677,7 +677,7 @@ impl App {
             let rate = score["rate"].as_f64().unwrap_or(1.0);
             let rank = score["rank"].as_str().unwrap_or("").to_string();
             let (ur, mean_ms) = self.last_timing.as_ref().map_or((None, None), |t| (Some(t.ur), Some(t.mean_ms)));
-            let mut result = StdResult { path: path.clone(), accuracy, rank, mods: mods.clone(), combo, max_combo: combo, n300, n100, n50, n_miss, play_pp: None, pp_error: None, ur, mean_ms };
+            let mut result = StdResult { path: path.clone(), accuracy, rank, mods: mods.clone(), combo, max_combo: 0, n300, n100, n50, n_miss, play_pp: None, pp_error: None, ur, mean_ms };
             self.std_result = Some(result.clone());
             self.session_plays = self.session_plays.saturating_add(1);
             if let Some(bytes) = bytes {

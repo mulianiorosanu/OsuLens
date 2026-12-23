@@ -8,15 +8,15 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const DEFAULT_RELEASE_REPO: &str = "mulianiorosanu/DanLens";
+const DEFAULT_RELEASE_REPO: &str = "mulianiorosanu/OsuLens";
 const UPSTREAM_FALLBACK_REPO: &str = "robby250/maniascope";
 
 fn release_urls() -> Vec<String> {
-    if let Ok(url) = std::env::var("DANLENS_RELEASE_URL") {
+    if let Ok(url) = std::env::var("OSULENS_RELEASE_URL") {
         return vec![url];
     }
     let version = env!("CARGO_PKG_VERSION");
-    let repo = std::env::var("DANLENS_RELEASE_REPO").unwrap_or_else(|_| DEFAULT_RELEASE_REPO.into());
+    let repo = std::env::var("OSULENS_RELEASE_REPO").unwrap_or_else(|_| DEFAULT_RELEASE_REPO.into());
     let mut urls = vec![format!("https://github.com/{repo}/releases/download/v{version}")];
     if repo != UPSTREAM_FALLBACK_REPO {
         urls.push(format!("https://github.com/{UPSTREAM_FALLBACK_REPO}/releases/download/v{version}"));
@@ -58,7 +58,7 @@ fn fetch(h: &Hooks) -> Result<Public, String> {
     let mut response = None;
     for base in release_urls() {
         let url = format!("{base}/public-{CALC_ID}.msp");
-        match ureq::get(&url).set("User-Agent", "danlens").timeout(std::time::Duration::from_secs(600)).call() {
+        match ureq::get(&url).set("User-Agent", "osulens").timeout(std::time::Duration::from_secs(600)).call() {
             Ok(resp) => {
                 response = Some(resp);
                 break;
@@ -101,7 +101,7 @@ pub fn load(h: &Hooks) -> Result<Arc<Public>, String> {
     let public = match found {
         Some(p) if p.meta.pop.version >= ms_data::public::POP_VERSION => p,
         Some(old) => fetch(h).unwrap_or(old), // offline: the older link still works
-        None => fetch(h).map_err(|e| format!("could not download the population data ({e}); check the internet connection and restart DanLens"))?,
+        None => fetch(h).map_err(|e| format!("could not download the population data ({e}); check the internet connection and restart OsuLens"))?,
     };
     Ok(Arc::new(public))
 }
@@ -119,7 +119,7 @@ mod tests {
         // SAFETY: nothing else in this binary reads these two.
         unsafe {
             std::env::set_var("OSULENS_REC", &dir);
-            std::env::set_var("DANLENS_RELEASE_URL", "http://127.0.0.1:1"); // never reaches anything
+            std::env::set_var("OSULENS_RELEASE_URL", "http://127.0.0.1:1"); // never reaches anything
         }
         let folder = rolling().join("fixture");
         std::fs::create_dir_all(&folder).unwrap();

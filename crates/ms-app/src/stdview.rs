@@ -524,7 +524,12 @@ impl App {
                     ui.label(RichText::new(&res.rank).strong().color(rc).size(theme::body()));
                 }
                 ui.label(RichText::new(format!("{:.2}%", res.accuracy)).strong().color(TEXT).size(theme::small()));
-                ui.label(RichText::new(format!("{}x / {}x", res.combo, res.max_combo)).color(DIM).size(theme::small()));
+                let combo_txt = if res.max_combo > 0 {
+                    format!("{}x / {}x", res.combo, res.max_combo)
+                } else {
+                    format!("{}x", res.combo)
+                };
+                ui.label(RichText::new(combo_txt).color(DIM).size(theme::small()));
                 if let Some(ur) = res.ur {
                     let tip = res.mean_ms.map_or_else(String::new, |m| format!("Mean offset: {m:+.2} ms"));
                     ui.label(RichText::new(format!("UR {ur:.1}")).color(DIM).size(theme::small()))
