@@ -487,17 +487,19 @@ impl App {
                     self.flash = Some(("Recommendations unavailable: see the playlist window".into(), Instant::now() + Duration::from_secs(15)));
                 }
                 let (done, total) = progress.unwrap_or((0, 0));
-                if job == Job::Note {
-                    // A later import/replay note must not hide why there are no recommendations at all.
+                if job != Job::Note {
+                    self.jobs.retain(|j| j.job != job);
+                }
+                if job == Job::Note || blocking {
+                    // A later import/replay note must not hide why there are no recommendations at all;
+                    // a blocking startup error finishes its job (`Job::Start`) instead of staying in `jobs`,
+                    // otherwise `status_lines()` and the bottom bar show it twice once a `Job::Note` arrives.
                     let joined: Vec<&str> = self.blocker.iter().map(String::as_str).chain([text.as_str()]).filter(|t| !t.is_empty()).collect();
                     self.status_text = if joined.len() == 2 && joined[0] == joined[1] { joined[0].to_string() } else { joined.join("\n") };
-                } else {
-                    self.jobs.retain(|j| j.job != job);
-                    if !text.is_empty() || total > 0 {
-                        // a few new maps show in the playlist window only (user 2026-11-13: "annoying if it keeps showing up on main window")
-                        let at = self.jobs.partition_point(|j| j.job < job);
-                        self.jobs.insert(at, BgJob { job, text: text.clone(), progress: (total > 0).then_some((done, total)), main: learning != Some(false) });
-                    }
+                } else if !text.is_empty() || total > 0 {
+                    // a few new maps show in the playlist window only (user 2026-11-13: "annoying if it keeps showing up on main window")
+                    let at = self.jobs.partition_point(|j| j.job < job);
+                    self.jobs.insert(at, BgJob { job, text: text.clone(), progress: (total > 0).then_some((done, total)), main: learning != Some(false) });
                 }
                 if let Some(on) = learning { // Stats has no list to show meanwhile: it keeps its own banner
                     let eta = text.rsplit_once(" · ~").map(|x| format!(" · ~{}", x.1)).unwrap_or_default();

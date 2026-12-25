@@ -10,6 +10,8 @@ use std::sync::Arc;
 
 const DEFAULT_RELEASE_REPO: &str = "mulianiorosanu/OsuLens";
 const UPSTREAM_FALLBACK_REPO: &str = "robby250/maniascope";
+/// Upstream ManiaScope release tag that publishes `public-722a47eeb209.msp` (`CALC_ID`).
+const UPSTREAM_FALLBACK_TAG: &str = "v1.23.0";
 
 fn release_urls() -> Vec<String> {
     if let Ok(url) = std::env::var("OSULENS_RELEASE_URL") {
@@ -18,8 +20,9 @@ fn release_urls() -> Vec<String> {
     let version = env!("CARGO_PKG_VERSION");
     let repo = std::env::var("OSULENS_RELEASE_REPO").unwrap_or_else(|_| DEFAULT_RELEASE_REPO.into());
     let mut urls = vec![format!("https://github.com/{repo}/releases/download/v{version}")];
-    if repo != UPSTREAM_FALLBACK_REPO {
-        urls.push(format!("https://github.com/{UPSTREAM_FALLBACK_REPO}/releases/download/v{version}"));
+    let fallback = format!("https://github.com/{UPSTREAM_FALLBACK_REPO}/releases/download/{UPSTREAM_FALLBACK_TAG}");
+    if !urls.contains(&fallback) {
+        urls.push(fallback);
     }
     urls
 }
@@ -41,6 +44,25 @@ fn local() -> Option<Result<Public, String>> {
     others.sort();
     if let Some(p) = others.iter().find_map(|p| ms_model::public::open(p).ok().filter(|x| x.meta.calc == CALC_ID)) {
         return Some(Ok(p));
+    }
+    // A previous DanLens or ManiaScope install on the same machine already holding this calculator's pack.
+    if std::env::var_os("OSULENS_REC").is_none() {
+        if let Some(parent) = ms_data::paths::data().parent() {
+            for app in ["danlens", "maniascope"] {
+                let mut snaps: Vec<PathBuf> = std::fs::read_dir(parent.join(app).join("rec").join("rolling"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|e| e.path())
+                    .collect();
+                snaps.sort();
+                for snap in snaps {
+                    if let Some(p) = candidates(&snap).into_iter().filter(|p| p.is_file()).find_map(|p| ms_model::public::open(&p).ok().filter(|x| x.meta.calc == CALC_ID)) {
+                        return Some(Ok(p));
+                    }
+                }
+            }
+        }
     }
     // An install from before the mapped format.
     let dir = dir?;
@@ -140,5 +162,15 @@ mod tests {
         write(&other.join("public.msp"), &Meta { calc: CALC_ID.into(), pop: Population { version: ms_data::public::POP_VERSION, ..Population::default() }, ..Meta::default() }, &[]).unwrap();
         assert_eq!(load(&h).map(|p| p.meta.calc.clone()).unwrap(), CALC_ID);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn upstream_fallback_points_to_pinned_maniascope_tag_for_calc_id() {
+        assert_eq!(CALC_ID, "722a47eeb209", "update UPSTREAM_FALLBACK_TAG when CALC_ID changes");
+        let version = env!("CARGO_PKG_VERSION");
+        let expected_primary = format!("https://github.com/{DEFAULT_RELEASE_REPO}/releases/download/v{version}");
+        let expected_fallback = format!("https://github.com/{UPSTREAM_FALLBACK_REPO}/releases/download/{UPSTREAM_FALLBACK_TAG}");
+        assert_ne!(expected_primary, expected_fallback);
+        assert_eq!(UPSTREAM_FALLBACK_TAG, "v1.23.0");
     }
 }

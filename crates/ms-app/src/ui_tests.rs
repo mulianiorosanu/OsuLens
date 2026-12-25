@@ -259,9 +259,18 @@ fn one_status_line_and_bar_the_workers_progress_first_else_this_tabs_analysis() 
 fn missing_population_data_is_explained_in_the_playlist_and_only_noted_in_the_main_window() {
     let ctx = egui::Context::default();
     let mut a = app(prefs(), &ctx);
-    a.on_rec(Out::Status { text: "Recommendations unavailable: could not download the population data".into(), progress: None, blocking: true, learning: None, job: ms_rec::worker::Job::Note });
+    a.on_rec(Out::Status { text: "Opening your saved plays and recommendations…".into(), progress: None, blocking: false, learning: None, job: ms_rec::worker::Job::Start });
+    a.on_rec(Out::Status { text: "Recommendations unavailable: could not download the population data".into(), progress: None, blocking: true, learning: None, job: ms_rec::worker::Job::Start });
+    a.on_rec(Out::Status { text: "Up to date with osu!stable (791 maps)".into(), progress: None, blocking: false, learning: None, job: ms_rec::worker::Job::Note });
     a.on_rec(Out::Card { c: None, note: None, path: None, rate: None });
     assert!(a.status_text.contains("could not download"), "the playlist status line carries the reason");
+    assert_eq!(
+        a.status_lines().matches("Recommendations unavailable").count(),
+        1,
+        "blocking Job::Start error is not duplicated after a Job::Note: {}",
+        a.status_lines()
+    );
+    assert!(a.jobs.is_empty(), "blocking startup error clears Job::Start instead of leaving it running");
     assert!(a.flash.as_ref().is_some_and(|f| f.0.contains("playlist window") && f.1 > Instant::now()), "the main window notes it for a while");
     assert!(a.card_note.is_none(), "no prediction line stuck on the error");
 }

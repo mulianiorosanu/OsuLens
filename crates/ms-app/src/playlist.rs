@@ -841,12 +841,24 @@ impl App {
             if shown.is_empty() {
                 ui.vertical_centered(|ui| {
                     ui.add_space(theme::px(24.));
-                    let head = if loaded { "Nothing to suggest yet.".to_string() } else { format!("Loading {} suggestions…", if mode == "skills" { self.s.playlists[self.s.playlist].0.as_str() } else { mode_name(mode) }) };
-                    if !loaded {
+                    let blocked = self.blocker.is_some();
+                    let head = if blocked {
+                        String::new()
+                    } else if loaded {
+                        "Nothing to suggest yet.".to_string()
+                    } else {
+                        format!("Loading {} suggestions…", if mode == "skills" { self.s.playlists[self.s.playlist].0.as_str() } else { mode_name(mode) })
+                    };
+                    if !loaded && !blocked {
                         ui.add(egui::Spinner::new().size(theme::px(20.)));
                         ui.add_space(theme::px(8.));
                     }
-                    theme::dim(ui, if status.is_empty() { head } else { format!("{head}\n\n{status}") });
+                    let body = match (head.is_empty(), status.is_empty()) {
+                        (true, _) => status,
+                        (_, true) => head,
+                        (false, false) => format!("{head}\n\n{status}"),
+                    };
+                    theme::dim(ui, body);
                 });
             }
             ui.spacing_mut().item_spacing.y = theme::px(4.);

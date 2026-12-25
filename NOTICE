@@ -34,10 +34,10 @@ Copyright (c) ppy Pty Ltd, resized, under CC BY-NC 4.0 (https://creativecommons.
 are not covered by ManiaScope's MIT license and may not be used commercially.
 DejaVu Sans icon subset (crates/ms-app/assets/Icons.ttf): see crates/ms-app/assets/LICENSE-DejaVu.
 
-DanLens Additions
+OsuLens Additions
 -----------------
 
-DanLens ports 4K dan estimation algorithms, calibration configs (`calib/dan4k/`),
+OsuLens ports 4K dan estimation algorithms, calibration configs (`calib/dan4k/`),
 dan badge images (`crates/ms-app/assets/dans/`), and the optional MinaCalc binary
 (`tools/bin/msd.exe`) from Dan-Overlay:
 https://github.com/acarranzao1a-png/Dan-Overlay
