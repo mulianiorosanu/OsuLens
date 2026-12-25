@@ -11,6 +11,9 @@ Everything lands in `dist/` (gitignored). Nothing here uploads.
    `dist/public-<calc>.msp` without the builder's own scores.
 4. Public source: `cargo run --release -p ms-tools --bin export_public -- <a clone of the public repo>`.
 
-Attach the two binaries and `public-<calc>.msp` to a release of `mulianiorosanu/OsuLens`. Every calculator change needs a new
-`public-<calc>.msp`. The release tag must be `v<Cargo version>`: each app downloads its pack from its own tag. Releases
-carry only their own binaries and pack, never older packs.
+Attach the binaries and `public-<calc>.msp` to a release of `mulianiorosanu/OsuLens`. `.github/workflows/release.yml`
+automatically carries `public-<calc>.msp` forward across `v*` releases of `mulianiorosanu/OsuLens` while `CALC_ID` is
+unchanged (and can backfill an existing tag via `workflow_dispatch`'s `attach_population_to_tag` input). Every calculator
+change (`CALC_ID`) needs a new `public-<calc>.msp`. The release tag must be `v<Cargo version>`: each app downloads its pack
+from its own tag (falling back to `releases/latest` of `mulianiorosanu/OsuLens`). Releases carry only their own binaries and
+pack, never older packs.

@@ -9,9 +9,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const DEFAULT_RELEASE_REPO: &str = "mulianiorosanu/OsuLens";
-const UPSTREAM_FALLBACK_REPO: &str = "robby250/maniascope";
-/// Upstream ManiaScope release tag that publishes `public-722a47eeb209.msp` (`CALC_ID`).
-const UPSTREAM_FALLBACK_TAG: &str = "v1.23.0";
 
 fn release_urls() -> Vec<String> {
     if let Ok(url) = std::env::var("OSULENS_RELEASE_URL") {
@@ -19,12 +16,10 @@ fn release_urls() -> Vec<String> {
     }
     let version = env!("CARGO_PKG_VERSION");
     let repo = std::env::var("OSULENS_RELEASE_REPO").unwrap_or_else(|_| DEFAULT_RELEASE_REPO.into());
-    let mut urls = vec![format!("https://github.com/{repo}/releases/download/v{version}")];
-    let fallback = format!("https://github.com/{UPSTREAM_FALLBACK_REPO}/releases/download/{UPSTREAM_FALLBACK_TAG}");
-    if !urls.contains(&fallback) {
-        urls.push(fallback);
-    }
-    urls
+    vec![
+        format!("https://github.com/{repo}/releases/download/v{version}"),
+        format!("https://github.com/{repo}/releases/latest/download"),
+    ]
 }
 
 fn candidates(dir: &Path) -> [PathBuf; 2] {
@@ -76,7 +71,7 @@ fn local() -> Option<Result<Public, String>> {
 }
 
 fn fetch(h: &Hooks) -> Result<Public, String> {
-    let mut last_err = String::new();
+    let mut first_err = None;
     let mut response = None;
     for base in release_urls() {
         let url = format!("{base}/public-{CALC_ID}.msp");
@@ -85,10 +80,14 @@ fn fetch(h: &Hooks) -> Result<Public, String> {
                 response = Some(resp);
                 break;
             }
-            Err(e) => last_err = e.to_string(),
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e.to_string());
+                }
+            }
         }
     }
-    let response = response.ok_or(last_err)?;
+    let response = response.ok_or_else(|| first_err.unwrap_or_default())?;
     let total: usize = response.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
     let dir = rolling().join("release").join("calculators").join(CALC_ID);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -165,12 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn upstream_fallback_points_to_pinned_maniascope_tag_for_calc_id() {
-        assert_eq!(CALC_ID, "722a47eeb209", "update UPSTREAM_FALLBACK_TAG when CALC_ID changes");
-        let version = env!("CARGO_PKG_VERSION");
-        let expected_primary = format!("https://github.com/{DEFAULT_RELEASE_REPO}/releases/download/v{version}");
-        let expected_fallback = format!("https://github.com/{UPSTREAM_FALLBACK_REPO}/releases/download/{UPSTREAM_FALLBACK_TAG}");
-        assert_ne!(expected_primary, expected_fallback);
-        assert_eq!(UPSTREAM_FALLBACK_TAG, "v1.23.0");
+    fn default_release_repo_is_osulens_only() {
+        assert_eq!(DEFAULT_RELEASE_REPO, "mulianiorosanu/OsuLens");
     }
 }

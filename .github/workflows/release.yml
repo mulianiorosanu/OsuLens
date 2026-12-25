@@ -5,12 +5,19 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      attach_population_to_tag:
+        description: "Optional existing release tag (e.g. v2.0.0) to attach public-<calc>.msp to without rebuilding binaries"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
 
 jobs:
   build-windows:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.attach_population_to_tag == '' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -37,6 +44,7 @@ jobs:
             dist/OsuLens-windows-x86_64.zip
 
   build-linux:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.attach_population_to_tag == '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -79,6 +87,60 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      - name: Fetch population data pack (public-<calc>.msp)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, pathlib, re, subprocess, sys, urllib.request
+
+          src = pathlib.Path("crates/ms-calc/src/lib.rs").read_text(encoding="utf-8")
+          m = re.search(r'pub const CALC_ID:\s*&str\s*=\s*"([0-9a-f]+)";', src)
+          if not m:
+              sys.exit("Could not parse CALC_ID from crates/ms-calc/src/lib.rs")
+          calc_id = m.group(1)
+          asset_name = f"public-{calc_id}.msp"
+          dest = pathlib.Path("artifacts") / asset_name
+          dest.parent.mkdir(parents=True, exist_ok=True)
+
+          repo = os.environ["REPO"]
+          url = None
+          try:
+              out = subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/releases?per_page=30"],
+                  text=True,
+              )
+              for rel in json.loads(out):
+                  for asset in rel.get("assets", []):
+                      if asset.get("name") == asset_name:
+                          url = asset.get("browser_download_url")
+                          break
+                  if url:
+                      break
+          except Exception as exc:
+              print(f"Warning: failed querying existing {repo} releases: {exc}", flush=True)
+
+          # One-time bootstrap seed if no OsuLens release carries public-722a47eeb209.msp yet.
+          if not url and calc_id == "722a47eeb209":
+              url = f"https://github.com/robby250/maniascope/releases/download/v1.23.0/{asset_name}"
+
+          if not url:
+              sys.exit(
+                  f"No existing release asset {asset_name} found in {repo}; "
+                  "build it with `cargo run --release -p ms-tools --bin release_public` and attach it once."
+              )
+
+          print(f"Downloading {asset_name} from {url} ...", flush=True)
+          subprocess.check_call(["curl", "-fL", "--retry", "3", "-o", str(dest), url])
+
+          with dest.open("rb") as f:
+              magic = f.read(8)
+          if magic != b"MSPUB001" or dest.stat().st_size < 1_000_000:
+              sys.exit(f"Downloaded {asset_name} failed MSPUB001 header/size check (magic={magic!r}, size={dest.stat().st_size})")
+          print(f"Verified {dest} ({dest.stat().st_size} bytes)", flush=True)
+          EOF
       - name: Generate release notes
         shell: bash
         run: |
@@ -153,3 +215,54 @@ jobs:
             artifacts/OsuLens-windows-x86_64.zip
             artifacts/osulens-linux-x86_64
             artifacts/OsuLens-linux-x86_64.tar.gz
+            artifacts/public-*.msp
+
+  attach-population:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.attach_population_to_tag != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fetch and upload population data pack to existing release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGET_TAG: ${{ inputs.attach_population_to_tag }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, pathlib, re, subprocess, sys
+
+          tag = os.environ["TARGET_TAG"].strip()
+          repo = os.environ["REPO"]
+          src = pathlib.Path("crates/ms-calc/src/lib.rs").read_text(encoding="utf-8")
+          m = re.search(r'pub const CALC_ID:\s*&str\s*=\s*"([0-9a-f]+)";', src)
+          if not m:
+              sys.exit("Could not parse CALC_ID from crates/ms-calc/src/lib.rs")
+          calc_id = m.group(1)
+          asset_name = f"public-{calc_id}.msp"
+          dest = pathlib.Path(asset_name)
+
+          url = None
+          out = subprocess.check_output(["gh", "api", f"repos/{repo}/releases?per_page=30"], text=True)
+          for rel in json.loads(out):
+              for asset in rel.get("assets", []):
+                  if asset.get("name") == asset_name:
+                      url = asset.get("browser_download_url")
+                      break
+              if url:
+                  break
+          if not url and calc_id == "722a47eeb209":
+              url = f"https://github.com/robby250/maniascope/releases/download/v1.23.0/{asset_name}"
+          if not url:
+              sys.exit(f"Could not find {asset_name} in existing releases")
+
+          print(f"Downloading {asset_name} from {url} ...", flush=True)
+          subprocess.check_call(["curl", "-fL", "--retry", "3", "-o", str(dest), url])
+          with dest.open("rb") as f:
+              magic = f.read(8)
+          if magic != b"MSPUB001" or dest.stat().st_size < 1_000_000:
+              sys.exit(f"Downloaded {asset_name} failed MSPUB001 header/size check")
+
+          print(f"Uploading {asset_name} to {repo} release {tag} ...", flush=True)
+          subprocess.check_call(["gh", "release", "upload", tag, str(dest), "--repo", repo, "--clobber"])
+          EOF
