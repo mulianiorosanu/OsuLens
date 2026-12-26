@@ -59,6 +59,8 @@ pub enum Msg {
     StdScanEntry(Box<crate::std_playlist::StdPlaylistEntry>),
     StdScanDone(usize),
     StdTopPlays(Result<Vec<crate::std_playlist::StdTopPlay>, String>),
+    StdView(Box<crate::std_playlist::StdViewResult>),
+    StdPicked(Box<crate::std_playlist::StdPickResult>),
     Raise,
     Web(Box<crate::windows::WebInfo>),
     Backdrop(std::path::PathBuf, Option<Box<crate::backdrop::Images>>),
@@ -996,6 +998,14 @@ impl App {
                         Err(e) => {
                             self.std_playlist.scan_status = format!("Top plays sync failed: {e}");
                         }
+                    }
+                }
+                Msg::StdView(res) => {
+                    self.std_playlist.apply_view_result(*res);
+                }
+                Msg::StdPicked(res) => {
+                    if let Some(txt) = self.std_playlist.apply_pick_result(*res) {
+                        self.copy(txt);
                     }
                 }
                 Msg::Raise => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
