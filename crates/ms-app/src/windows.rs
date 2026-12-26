@@ -125,10 +125,16 @@ impl WebView {
     }
 }
 
-/// Both runs append: one run's error survives the next.
+const MAX_WEBMAPS_LOG: u64 = 2 * 1024 * 1024;
+
+/// Both runs append: one run's error survives the next; rotates once above 2 MB so disk usage stays bounded.
 fn log() -> std::io::Result<std::fs::File> {
     std::fs::create_dir_all(cache())?;
-    std::fs::OpenOptions::new().create(true).append(true).open(cache().join("webmaps.log"))
+    let path = cache().join("webmaps.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_WEBMAPS_LOG) {
+        let _ = std::fs::rename(&path, cache().join("webmaps.log.old"));
+    }
+    std::fs::OpenOptions::new().create(true).append(true).open(path)
 }
 
 /// osu! ★ range (1.0×) covering the player's recent plays at 0.9–1.2×, for each keymode with 30 of them. One pass
