@@ -563,9 +563,61 @@ impl App {
             });
             ui.ctx().request_repaint();
         }
-        if value.is_some() {
+        if let Some(ov) = value {
             for line in skill_insights(keys, page, &parents) {
                 ui.label(line);
+            }
+            if let Some((series, pos)) = dans::ability_position(keys, ov, "overall") {
+                if let Some(tiers) = dans::tiers(series) {
+                    let next_idx = (pos.floor().max(-1.0) as isize + 1).max(0) as usize;
+                    if next_idx < tiers.len() {
+                        let cur_label = dans::named(series, pos).unwrap_or_else(|| "Below 1st".to_string());
+                        let next_name = &tiers[next_idx].0;
+                        let mut to_practice: Option<(String, String)> = None;
+                        theme::card(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = theme::px(3.);
+                            ui.label(
+                                RichText::new(format!("Next Dan Roadmap: {cur_label} → {next_name}"))
+                                    .strong()
+                                    .color(TEXT)
+                                    .size(theme::small()),
+                            );
+                            for p in &parents {
+                                let Some(g) = page.groups.get(&p.key) else { continue };
+                                let Some(v) = g.value else { continue };
+                                let Some((sk_series, sk_pos)) = dans::ability_position(keys, v, &p.key) else { continue };
+                                let Some(sk_tiers) = dans::tiers(sk_series) else { continue };
+                                let target_idx = next_idx.min(sk_tiers.len().saturating_sub(1));
+                                let target_rating = dans::rating_at(sk_series, target_idx as f64 - dans::stats_offset(sk_series)).unwrap_or(v);
+                                let ready = sk_pos >= target_idx as f64;
+                                ui.horizontal(|ui| {
+                                    let mark_col = if ready { Color32::from_rgb(0x4a, 0xde, 0x80) } else { Color32::from_rgb(0xf6, 0xc4, 0x53) };
+                                    ui.label(RichText::new(if ready { "✓" } else { "•" }).color(mark_col).strong().size(theme::small()));
+                                    ui.label(RichText::new(&p.name).color(TEXT).size(theme::small()));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if !ready {
+                                            if ui
+                                                .add(theme::Btn::new("Practice"))
+                                                .on_hover_text(format!("Open a focused {keys}K {} practice playlist", p.name))
+                                                .clicked()
+                                            {
+                                                to_practice = Some((p.key.clone(), p.name.clone()));
+                                            }
+                                            let gap = (st(keys, target_rating) - st(keys, v)).max(0.05);
+                                            theme::dim_small(ui, format!("-{gap:.1}★"));
+                                        } else {
+                                            ui.label(RichText::new("Ready").color(mark_col).size(theme::small()));
+                                        }
+                                    });
+                                });
+                            }
+                        });
+                        if let Some((sk_key, sk_name)) = to_practice {
+                            self.open_bottleneck_playlist(keys, &sk_key, &sk_name);
+                        }
+                    }
+                }
             }
         }
         egui::CollapsingHeader::new("Prediction strengths & blind spots").show(ui, |ui| {
