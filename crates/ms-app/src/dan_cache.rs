@@ -18,6 +18,16 @@ pub fn is_scanning() -> bool {
     SCANNING.load(Ordering::Relaxed)
 }
 
+struct ScanGuard(eframe::egui::Context);
+
+impl Drop for ScanGuard {
+    fn drop(&mut self) {
+        flush();
+        SCANNING.store(false, Ordering::SeqCst);
+        self.0.request_repaint();
+    }
+}
+
 /// Pre-cache 4K dan reports on a background thread for `(sha256, rate)` pairs not yet in `dan4k_cache.json`.
 /// Returns `true` if a new scan thread was started.
 pub fn scan_missing(jobs: Vec<(String, f64)>, ctx: eframe::egui::Context) -> bool {
@@ -27,6 +37,7 @@ pub fn scan_missing(jobs: Vec<(String, f64)>, ctx: eframe::egui::Context) -> boo
     let lazer = ms_data::paths::lazer_data();
     let stable = ms_data::paths::stable_store();
     std::thread::spawn(move || {
+        let _guard = ScanGuard(ctx.clone());
         for (sha, rate) in jobs {
             let key = make_key(&sha, rate, "");
             if get(&key).is_some() {
@@ -42,22 +53,21 @@ pub fn scan_missing(jobs: Vec<(String, f64)>, ctx: eframe::egui::Context) -> boo
                 continue;
             }
             if let Some(rep) = ms_dan::analyze(&chart, rate) {
-                put(key, &rep);
+                put_batched(key, &rep);
                 ctx.request_repaint();
             }
         }
-        SCANNING.store(false, Ordering::SeqCst);
-        ctx.request_repaint();
     });
     true
 }
 
 const CACHE_VERSION: u32 = 1;
 const MAX_ENTRIES: usize = 1500;
+const FLUSH_BATCH: usize = 25;
 
 struct Store {
     entries: BTreeMap<String, Value>,
-    dirty: bool,
+    unsaved: usize,
 }
 
 fn cache_file() -> PathBuf {
@@ -79,7 +89,7 @@ fn store() -> &'static Mutex<Store> {
                 }
             }
         }
-        Mutex::new(Store { entries, dirty: false })
+        Mutex::new(Store { entries, unsaved: 0 })
     })
 }
 
@@ -94,30 +104,52 @@ pub fn get(key: &str) -> Option<DanReport> {
     from_json(v)
 }
 
-pub fn put(key: String, report: &DanReport) {
-    let Ok(mut guard) = store().lock() else { return };
-    if guard.entries.len() >= MAX_ENTRIES {
+fn insert_locked(guard: &mut Store, key: String, report: &DanReport) {
+    if guard.entries.len() >= MAX_ENTRIES && !guard.entries.contains_key(&key) {
         if let Some(first_key) = guard.entries.keys().next().cloned() {
             guard.entries.remove(&first_key);
         }
     }
     guard.entries.insert(key, to_json(report));
-    guard.dirty = true;
-    // Flush atomically on write so results survive unexpected exits.
-    if guard.dirty {
-        let path = cache_file();
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let payload = json!({
-            "version": CACHE_VERSION,
-            "entries": guard.entries,
-        });
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, payload.to_string()).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-            guard.dirty = false;
-        }
+    guard.unsaved += 1;
+}
+
+fn flush_locked(guard: &mut Store) {
+    if guard.unsaved == 0 {
+        return;
+    }
+    let path = cache_file();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let payload = json!({
+        "version": CACHE_VERSION,
+        "entries": guard.entries,
+    });
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, payload.to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+        guard.unsaved = 0;
+    }
+}
+
+pub fn flush() {
+    if let Ok(mut guard) = store().lock() {
+        flush_locked(&mut guard);
+    }
+}
+
+pub fn put(key: String, report: &DanReport) {
+    let Ok(mut guard) = store().lock() else { return };
+    insert_locked(&mut guard, key, report);
+    flush_locked(&mut guard);
+}
+
+fn put_batched(key: String, report: &DanReport) {
+    let Ok(mut guard) = store().lock() else { return };
+    insert_locked(&mut guard, key, report);
+    if guard.unsaved >= FLUSH_BATCH {
+        flush_locked(&mut guard);
     }
 }
 
