@@ -77,6 +77,8 @@ const FLUSH_BATCH: usize = 25;
 struct Store {
     entries: BTreeMap<String, Value>,
     summaries: HashMap<String, Option<(f64, String)>>,
+    last_used: HashMap<String, u64>,
+    clock: u64,
     unsaved: usize,
 }
 
@@ -107,19 +109,23 @@ fn store() -> &'static Mutex<Store> {
     STORE.get_or_init(|| {
         let mut entries = BTreeMap::new();
         let mut summaries = HashMap::new();
+        let mut last_used = HashMap::new();
+        let mut clock = 0u64;
         if let Ok(raw) = std::fs::read_to_string(cache_file()) {
             if let Ok(v) = serde_json::from_str::<Value>(&raw) {
                 if v["version"].as_u64() == Some(CACHE_VERSION as u64) {
                     if let Some(obj) = v["entries"].as_object() {
                         for (k, val) in obj {
+                            clock += 1;
                             summaries.insert(k.clone(), summary_from_value(val));
+                            last_used.insert(k.clone(), clock);
                             entries.insert(k.clone(), val.clone());
                         }
                     }
                 }
             }
         }
-        Mutex::new(Store { entries, summaries, unsaved: 0 })
+        Mutex::new(Store { entries, summaries, last_used, clock, unsaved: 0 })
     })
 }
 
@@ -133,23 +139,46 @@ pub fn contains(key: &str) -> bool {
 }
 
 pub fn reform_summary(key: &str) -> Option<(f64, String)> {
-    let guard = store().lock().ok()?;
-    guard.summaries.get(key)?.clone()
+    let mut guard = store().lock().ok()?;
+    let res = guard.summaries.get(key)?.clone();
+    guard.clock = guard.clock.wrapping_add(1);
+    let tick = guard.clock;
+    if let Some(slot) = guard.last_used.get_mut(key) {
+        *slot = tick;
+    }
+    res
 }
 
 pub fn get(key: &str) -> Option<DanReport> {
-    let guard = store().lock().ok()?;
-    let v = guard.entries.get(key)?;
-    from_json(v)
+    let mut guard = store().lock().ok()?;
+    let report = from_json(guard.entries.get(key)?);
+    if report.is_some() {
+        guard.clock = guard.clock.wrapping_add(1);
+        let tick = guard.clock;
+        if let Some(slot) = guard.last_used.get_mut(key) {
+            *slot = tick;
+        }
+    }
+    report
 }
 
 fn insert_locked(guard: &mut Store, key: String, report: &DanReport) {
     if guard.entries.len() >= MAX_ENTRIES && !guard.entries.contains_key(&key) {
-        if let Some(first_key) = guard.entries.keys().next().cloned() {
-            guard.entries.remove(&first_key);
-            guard.summaries.remove(&first_key);
+        let victim = guard
+            .last_used
+            .iter()
+            .min_by_key(|(_, &t)| t)
+            .map(|(k, _)| k.clone())
+            .or_else(|| guard.entries.keys().next().cloned());
+        if let Some(old_key) = victim {
+            guard.entries.remove(&old_key);
+            guard.summaries.remove(&old_key);
+            guard.last_used.remove(&old_key);
         }
     }
+    guard.clock = guard.clock.wrapping_add(1);
+    let tick = guard.clock;
+    guard.last_used.insert(key.clone(), tick);
     guard.summaries.insert(key.clone(), summary_from_report(report));
     guard.entries.insert(key, to_json(report));
     guard.unsaved += 1;
