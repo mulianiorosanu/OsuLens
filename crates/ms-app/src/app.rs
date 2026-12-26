@@ -1039,8 +1039,10 @@ impl App {
     pub fn shutdown(&mut self) {
         self.s.save();
         self.halt.store(true, Ordering::Relaxed);
+        self.std_playlist.scan_cancel.store(true, Ordering::Relaxed);
         self.viewer.stop();
         self.web_pause();
+        crate::dan_cache::flush();
     }
 }
 
