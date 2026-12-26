@@ -15,6 +15,24 @@ const LEGACY_HISTORY_JSON: &str = "std_history.json";
 const HISTORY_LIMIT: usize = 500;
 const MAX_SHOWN: usize = 25;
 
+static FTS5_AVAILABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn fts5_query(q: &str) -> Option<String> {
+    if !FTS5_AVAILABLE.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let tokens: Vec<&str> = q.split_whitespace().collect();
+    if tokens.is_empty() || tokens.iter().any(|t| t.chars().count() < 3) {
+        return None;
+    }
+    let expr = tokens
+        .into_iter()
+        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(expr)
+}
+
 fn db_path() -> PathBuf {
     ms_data::paths::cache().join(DB_NAME)
 }
@@ -132,6 +150,33 @@ fn open_std_db() -> rusqlite::Result<Connection> {
             let _ = tx.commit();
         }
     }
+    // Create and one-time backfill trigram FTS5 index for fast substring search on large libraries.
+    if conn
+        .execute_batch(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS std_maps_fts USING fts5(
+                path UNINDEXED,
+                title,
+                artist,
+                version,
+                creator,
+                primary_skill,
+                tokenize='trigram'
+            );",
+        )
+        .is_ok()
+    {
+        let fts_n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM std_maps_fts", [], |r| r.get(0))
+            .unwrap_or(0);
+        if maps_n > 0 && fts_n == 0 {
+            let _ = conn.execute(
+                "INSERT INTO std_maps_fts (path, title, artist, version, creator, primary_skill)
+                 SELECT path, title, artist, version, creator, primary_skill FROM std_maps",
+                [],
+            );
+        }
+        FTS5_AVAILABLE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     Ok(conn)
 }
 
@@ -216,6 +261,14 @@ fn upsert_map(conn: &Connection, e: &StdPlaylistEntry) -> rusqlite::Result<()> {
                 params![path_s.as_ref(), sk],
             )?;
         }
+    }
+    if FTS5_AVAILABLE.load(std::sync::atomic::Ordering::Relaxed) {
+        let _ = conn.execute("DELETE FROM std_maps_fts WHERE path = ?1", params![path_s.as_ref()]);
+        let _ = conn.execute(
+            "INSERT INTO std_maps_fts (path, title, artist, version, creator, primary_skill)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![path_s.as_ref(), e.title, e.artist, e.version, e.creator, e.primary_skill],
+        );
     }
     Ok(())
 }
@@ -1160,10 +1213,15 @@ impl StdPlaylist {
         }
         let q = self.query.trim();
         if !q.is_empty() {
-            let pat = format!("%{}%", q.to_ascii_lowercase());
-            clauses.push("(LOWER(title) LIKE ? OR LOWER(artist) LIKE ? OR LOWER(version) LIKE ? OR LOWER(creator) LIKE ? OR LOWER(primary_skill) LIKE ?)".to_string());
-            for _ in 0..5 {
-                args.push(rusqlite::types::Value::Text(pat.clone()));
+            if let Some(fts) = fts5_query(q) {
+                clauses.push("std_maps.path IN (SELECT path FROM std_maps_fts WHERE std_maps_fts MATCH ?)".to_string());
+                args.push(rusqlite::types::Value::Text(fts));
+            } else {
+                let pat = format!("%{}%", q.to_ascii_lowercase());
+                clauses.push("(LOWER(title) LIKE ? OR LOWER(artist) LIKE ? OR LOWER(version) LIKE ? OR LOWER(creator) LIKE ? OR LOWER(primary_skill) LIKE ?)".to_string());
+                for _ in 0..5 {
+                    args.push(rusqlite::types::Value::Text(pat.clone()));
+                }
             }
         }
         (format!("WHERE {}", clauses.join(" AND ")), args)
@@ -1482,6 +1540,9 @@ impl StdPlaylist {
         let removed = with_std_db(|conn| {
             let n = conn.execute("DELETE FROM std_maps WHERE path=?1", params![ps.as_ref()])?;
             let _ = conn.execute("DELETE FROM std_map_skills WHERE path=?1", params![ps.as_ref()]);
+            if FTS5_AVAILABLE.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = conn.execute("DELETE FROM std_maps_fts WHERE path=?1", params![ps.as_ref()]);
+            }
             Ok(n)
         })
         .unwrap_or(0);
