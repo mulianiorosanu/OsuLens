@@ -62,6 +62,16 @@ fn open_std_db() -> rusqlite::Result<Connection> {
         CREATE INDEX IF NOT EXISTS idx_std_maps_stars ON std_maps(stars);
         CREATE INDEX IF NOT EXISTS idx_std_maps_skill ON std_maps(primary_skill);
         CREATE INDEX IF NOT EXISTS idx_std_maps_ss_pp ON std_maps(ss_pp);
+        CREATE INDEX IF NOT EXISTS idx_std_maps_bid ON std_maps(bid);
+        CREATE INDEX IF NOT EXISTS idx_std_maps_added ON std_maps(added_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_std_maps_bpm ON std_maps(bpm_main DESC);
+        CREATE INDEX IF NOT EXISTS idx_std_maps_snooze ON std_maps(snoozed_until);
+        CREATE TABLE IF NOT EXISTS std_map_skills (
+            path TEXT NOT NULL,
+            skill TEXT NOT NULL,
+            PRIMARY KEY (skill, path)
+        );
+        CREATE INDEX IF NOT EXISTS idx_std_map_skills_path ON std_map_skills(path);
         CREATE TABLE IF NOT EXISTS std_scores (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             path TEXT NOT NULL,
@@ -90,10 +100,74 @@ fn open_std_db() -> rusqlite::Result<Connection> {
         );
         CREATE INDEX IF NOT EXISTS idx_std_top_pp ON std_top_plays(pp);",
     )?;
+    // One-time streaming backfill of normalized `std_map_skills` for existing databases.
+    let maps_n: i64 = conn.query_row("SELECT COUNT(*) FROM std_maps", [], |r| r.get(0)).unwrap_or(0);
+    let skills_n: i64 = conn.query_row("SELECT COUNT(*) FROM std_map_skills", [], |r| r.get(0)).unwrap_or(0);
+    if maps_n > 0 && skills_n == 0 {
+        if let Ok(tx) = conn.unchecked_transaction() {
+            if let (Ok(mut sel), Ok(mut ins)) = (
+                tx.prepare("SELECT path, primary_skill, skills_json FROM std_maps"),
+                tx.prepare("INSERT OR IGNORE INTO std_map_skills (path, skill) VALUES (?1, ?2)"),
+            ) {
+                if let Ok(mut rows) = sel.query([]) {
+                    while let Ok(Some(r)) = rows.next() {
+                        let Ok(path_s) = r.get::<_, String>(0) else { continue };
+                        let primary: String = r.get(1).unwrap_or_default();
+                        let skills_s: String = r.get(2).unwrap_or_default();
+                        if !primary.is_empty() {
+                            let _ = ins.execute(params![&path_s, &primary]);
+                        }
+                        if let Ok(skills) = serde_json::from_str::<Vec<String>>(&skills_s) {
+                            for sk in skills {
+                                if !sk.is_empty() {
+                                    let _ = ins.execute(params![&path_s, &sk]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = tx.commit();
+        }
+    }
     Ok(conn)
 }
 
+const SELECT_STD_MAP_COLS: &str = "SELECT path, title, artist, version, creator, bid, rate, mods, stars,
+                        ar, cs, od, bpm_main, drain_secs, aim_share, ss_pp,
+                        primary_skill, skills_json, mod_ss_pp_json, added_at, snoozed_until
+                 FROM std_maps";
+
+fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<StdPlaylistEntry> {
+    let skills_s: String = r.get(17)?;
+    let mod_pp_s: String = r.get(18)?;
+    Ok(StdPlaylistEntry {
+        path: PathBuf::from(r.get::<_, String>(0)?),
+        title: r.get(1)?,
+        artist: r.get(2)?,
+        version: r.get(3)?,
+        creator: r.get(4)?,
+        bid: r.get(5)?,
+        rate: r.get(6)?,
+        mods: r.get(7)?,
+        stars: r.get(8)?,
+        ar: r.get(9)?,
+        cs: r.get(10)?,
+        od: r.get(11)?,
+        bpm_main: r.get(12)?,
+        drain_secs: r.get(13)?,
+        aim_share: r.get(14)?,
+        ss_pp: r.get(15)?,
+        primary_skill: r.get(16)?,
+        skills: serde_json::from_str(&skills_s).unwrap_or_default(),
+        mod_ss_pp: serde_json::from_str(&mod_pp_s).unwrap_or_default(),
+        added_at: r.get(19)?,
+        snoozed_until: r.get(20)?,
+    })
+}
+
 fn upsert_map(conn: &Connection, e: &StdPlaylistEntry) -> rusqlite::Result<()> {
+    let path_s = e.path.to_string_lossy();
     let skills_json = serde_json::to_string(&e.skills).unwrap_or_else(|_| "[]".to_string());
     let mod_pp_json = serde_json::to_string(&e.mod_ss_pp).unwrap_or_else(|_| "[]".to_string());
     conn.execute(
@@ -103,7 +177,7 @@ fn upsert_map(conn: &Connection, e: &StdPlaylistEntry) -> rusqlite::Result<()> {
             primary_skill, skills_json, mod_ss_pp_json, added_at, snoozed_until
         ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
         params![
-            e.path.to_string_lossy().as_ref(),
+            path_s.as_ref(),
             e.title,
             e.artist,
             e.version,
@@ -126,6 +200,21 @@ fn upsert_map(conn: &Connection, e: &StdPlaylistEntry) -> rusqlite::Result<()> {
             e.snoozed_until,
         ],
     )?;
+    conn.execute("DELETE FROM std_map_skills WHERE path = ?1", params![path_s.as_ref()])?;
+    if !e.primary_skill.is_empty() {
+        conn.execute(
+            "INSERT OR IGNORE INTO std_map_skills (path, skill) VALUES (?1, ?2)",
+            params![path_s.as_ref(), e.primary_skill],
+        )?;
+    }
+    for sk in &e.skills {
+        if !sk.is_empty() {
+            conn.execute(
+                "INSERT OR IGNORE INTO std_map_skills (path, skill) VALUES (?1, ?2)",
+                params![path_s.as_ref(), sk],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -270,28 +359,6 @@ impl StdPlaylistEntry {
 
     pub fn search_text(&self) -> String {
         format!("{} - {} [{}]", self.artist, self.title, self.version)
-    }
-
-    fn matches(&self, query: &str, selected_skills: &std::collections::BTreeSet<String>, min_sr: f64, max_sr: f64) -> bool {
-        if self.stars < min_sr || self.stars > max_sr {
-            return false;
-        }
-        if !selected_skills.is_empty()
-            && !selected_skills
-                .iter()
-                .all(|sk| self.primary_skill == *sk || self.skills.iter().any(|s| s == sk))
-        {
-            return false;
-        }
-        if query.is_empty() {
-            return true;
-        }
-        let q = query.to_ascii_lowercase();
-        self.title.to_ascii_lowercase().contains(&q)
-            || self.artist.to_ascii_lowercase().contains(&q)
-            || self.version.to_ascii_lowercase().contains(&q)
-            || self.creator.to_ascii_lowercase().contains(&q)
-            || self.primary_skill.to_ascii_lowercase().contains(&q)
     }
 }
 
@@ -494,8 +561,36 @@ impl PlayedFilter {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StdViewKey {
+    db_rev: u64,
+    history_len: usize,
+    top_len: usize,
+    tab: StdTab,
+    pp_mod: String,
+    query: String,
+    skills: Vec<String>,
+    min_sr_bp: i64,
+    max_sr_bp: i64,
+    sort: StdSort,
+    played_filter: PlayedFilter,
+    random_mode: bool,
+    random_seed: u64,
+    show_snoozed: bool,
+    snooze_bucket: i64,
+}
+
+fn path_hash(path: &std::path::Path, seed: u64) -> u64 {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x517C_C1B7_2722_0A95;
+    for &b in path.to_string_lossy().as_bytes() {
+        x = (x ^ u64::from(b)).wrapping_mul(0x1000_0000_01B3);
+    }
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
 pub struct StdPlaylist {
-    pub entries: Vec<StdPlaylistEntry>,
     pub tab: StdTab,
     pub pp_mod: String,
     pub query: String,
@@ -516,7 +611,22 @@ pub struct StdPlaylist {
     pub scan_status: String,
     pub scan_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub scan_added: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    dirty: bool,
+    // SQLite-backed O(page size) cached view & summary (never loads the full library into RAM).
+    db_rev: u64,
+    summary_rev: Option<(u64, i64)>,
+    total_count: usize,
+    snoozed_count: usize,
+    max_stars: f64,
+    skill_counts: Vec<(String, usize)>,
+    view_key: Option<StdViewKey>,
+    visible: Vec<StdPlaylistEntry>,
+    visible_total: usize,
+    picked_entry: Option<StdPlaylistEntry>,
+    picked_cache_key: Option<(u64, PathBuf)>,
+    recent_cache_key: Option<(u64, usize)>,
+    recent_labels: std::collections::HashMap<PathBuf, String>,
+    hist_bid_cache_key: Option<(u64, usize)>,
+    hist_path_to_bid: std::collections::HashMap<PathBuf, i64>,
 }
 
 impl Default for StdPlaylist {
@@ -527,7 +637,6 @@ impl Default for StdPlaylist {
 
 impl StdPlaylist {
     pub fn load() -> Self {
-        let mut entries = Vec::new();
         with_std_db(|conn| {
             let existing: i64 = conn
                 .query_row("SELECT COUNT(*) FROM std_maps", [], |r| r.get(0))
@@ -545,46 +654,9 @@ impl StdPlaylist {
                     }
                 }
             }
-            if let Ok(mut stmt) = conn.prepare(
-                "SELECT path, title, artist, version, creator, bid, rate, mods, stars,
-                        ar, cs, od, bpm_main, drain_secs, aim_share, ss_pp,
-                        primary_skill, skills_json, mod_ss_pp_json, added_at, snoozed_until
-                 FROM std_maps ORDER BY added_at DESC",
-            ) {
-                if let Ok(rows) = stmt.query_map([], |r| {
-                    let skills_s: String = r.get(17)?;
-                    let mod_pp_s: String = r.get(18)?;
-                    Ok(StdPlaylistEntry {
-                        path: PathBuf::from(r.get::<_, String>(0)?),
-                        title: r.get(1)?,
-                        artist: r.get(2)?,
-                        version: r.get(3)?,
-                        creator: r.get(4)?,
-                        bid: r.get(5)?,
-                        rate: r.get(6)?,
-                        mods: r.get(7)?,
-                        stars: r.get(8)?,
-                        ar: r.get(9)?,
-                        cs: r.get(10)?,
-                        od: r.get(11)?,
-                        bpm_main: r.get(12)?,
-                        drain_secs: r.get(13)?,
-                        aim_share: r.get(14)?,
-                        ss_pp: r.get(15)?,
-                        primary_skill: r.get(16)?,
-                        skills: serde_json::from_str(&skills_s).unwrap_or_default(),
-                        mod_ss_pp: serde_json::from_str(&mod_pp_s).unwrap_or_default(),
-                        added_at: r.get(19)?,
-                        snoozed_until: r.get(20)?,
-                    })
-                }) {
-                    entries = rows.flatten().collect();
-                }
-            }
             Ok(())
         });
-        Self {
-            entries,
+        let mut pl = Self {
             tab: StdTab::Pp,
             pp_mod: "NM".to_string(),
             query: String::new(),
@@ -605,8 +677,347 @@ impl StdPlaylist {
             scan_status: String::new(),
             scan_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             scan_added: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            dirty: false,
+            db_rev: 1,
+            summary_rev: None,
+            total_count: 0,
+            snoozed_count: 0,
+            max_stars: 0.0,
+            skill_counts: Vec::new(),
+            view_key: None,
+            visible: Vec::new(),
+            visible_total: 0,
+            picked_entry: None,
+            picked_cache_key: None,
+            recent_cache_key: None,
+            recent_labels: std::collections::HashMap::new(),
+            hist_bid_cache_key: None,
+            hist_path_to_bid: std::collections::HashMap::new(),
+        };
+        pl.refresh_summary();
+        pl
+    }
+
+    fn refresh_summary(&mut self) {
+        let now_s = ms_data::store::now() as i64;
+        let bucket = now_s / 60;
+        if self.summary_rev == Some((self.db_rev, bucket)) {
+            return;
         }
+        with_std_db(|conn| {
+            let (total, snoozed, max_sr): (i64, i64, f64) = conn
+                .query_row(
+                    "SELECT COUNT(*), COALESCE(SUM(CASE WHEN snoozed_until > ?1 THEN 1 ELSE 0 END), 0), COALESCE(MAX(stars), 0.0) FROM std_maps",
+                    params![now_s],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap_or((0, 0, 0.0));
+            let mut skill_counts = Vec::new();
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT primary_skill, COUNT(*) FROM std_maps GROUP BY primary_skill ORDER BY COUNT(*) DESC, primary_skill ASC",
+            ) {
+                if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))) {
+                    skill_counts = rows.flatten().collect();
+                }
+            }
+            self.total_count = total.max(0) as usize;
+            self.snoozed_count = snoozed.max(0) as usize;
+            self.max_stars = max_sr;
+            self.skill_counts = skill_counts;
+            Ok(())
+        });
+        self.summary_rev = Some((self.db_rev, bucket));
+    }
+
+    fn refresh_picked(&mut self) {
+        let Some(path) = self.last_picked.clone() else {
+            self.picked_entry = None;
+            self.picked_cache_key = None;
+            return;
+        };
+        let key = (self.db_rev, path.clone());
+        if self.picked_cache_key.as_ref() == Some(&key) {
+            return;
+        }
+        let sql = format!("{SELECT_STD_MAP_COLS} WHERE path = ?1 LIMIT 1");
+        self.picked_entry = with_std_db(|conn| {
+            conn.query_row(&sql, params![path.to_string_lossy().as_ref()], row_to_entry)
+        });
+        self.picked_cache_key = Some(key);
+    }
+
+    fn refresh_history_caches(&mut self, records: &[StdScoreRecord]) {
+        let key = (self.db_rev, records.len());
+        if self.hist_bid_cache_key == Some(key) && self.recent_cache_key == Some(key) {
+            return;
+        }
+        let mut path_to_bid = std::collections::HashMap::new();
+        let mut recent_labels = std::collections::HashMap::new();
+        let unique_paths: std::collections::HashSet<&std::path::Path> =
+            records.iter().map(|r| r.path.as_path()).collect();
+        let recent_paths: std::collections::HashSet<&std::path::Path> =
+            records.iter().rev().take(12).map(|r| r.path.as_path()).collect();
+        with_std_db(|conn| {
+            if let Ok(mut stmt) = conn.prepare("SELECT bid, title, version FROM std_maps WHERE path = ?1 LIMIT 1") {
+                for p in unique_paths {
+                    let ps = p.to_string_lossy();
+                    if let Ok((bid, title, version)) = stmt.query_row(params![ps.as_ref()], |r| {
+                        Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                    }) {
+                        if let Some(b) = bid.filter(|&b| b > 0) {
+                            path_to_bid.insert(p.to_path_buf(), b);
+                        }
+                        if recent_paths.contains(p) {
+                            recent_labels.insert(p.to_path_buf(), format!("{title} [{version}]"));
+                        }
+                    }
+                }
+            }
+            Ok(())
+        });
+        self.hist_path_to_bid = path_to_bid;
+        self.recent_labels = recent_labels;
+        self.hist_bid_cache_key = Some(key);
+        self.recent_cache_key = Some(key);
+    }
+
+    fn build_where(&self, now_s: i64) -> (String, Vec<rusqlite::types::Value>) {
+        let mut clauses = Vec::new();
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        clauses.push("stars >= ? AND stars <= ?".to_string());
+        args.push(rusqlite::types::Value::Real(self.min_sr));
+        args.push(rusqlite::types::Value::Real(self.max_sr));
+        if !self.show_snoozed {
+            clauses.push("snoozed_until <= ?".to_string());
+            args.push(rusqlite::types::Value::Integer(now_s));
+        }
+        for sk in &self.skills {
+            clauses.push("EXISTS (SELECT 1 FROM std_map_skills s WHERE s.path = std_maps.path AND s.skill = ?)".to_string());
+            args.push(rusqlite::types::Value::Text(sk.clone()));
+        }
+        let q = self.query.trim();
+        if !q.is_empty() {
+            let pat = format!("%{}%", q.to_ascii_lowercase());
+            clauses.push("(LOWER(title) LIKE ? OR LOWER(artist) LIKE ? OR LOWER(version) LIKE ? OR LOWER(creator) LIKE ? OR LOWER(primary_skill) LIKE ?)".to_string());
+            for _ in 0..5 {
+                args.push(rusqlite::types::Value::Text(pat.clone()));
+            }
+        }
+        (format!("WHERE {}", clauses.join(" AND ")), args)
+    }
+
+    fn order_sql(&self) -> &'static str {
+        match self.sort {
+            StdSort::Recommended | StdSort::Recent => "ORDER BY added_at DESC",
+            StdSort::Stars => "ORDER BY stars DESC",
+            StdSort::Bpm => "ORDER BY bpm_main DESC",
+            StdSort::Pp => "ORDER BY ss_pp DESC",
+            StdSort::Title => "ORDER BY LOWER(title) ASC",
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn refresh_view(
+        &mut self,
+        history: &StdHistory,
+        top_stats: Option<(f64, f64, f64, f64)>,
+        top_by_bid: &std::collections::HashMap<i64, f64>,
+        pb_map: &std::collections::HashMap<&std::path::Path, &StdScoreRecord>,
+        pb_by_bid: &std::collections::HashMap<i64, &StdScoreRecord>,
+        ref_pp: Option<f64>,
+        floor_pp: Option<f64>,
+        ref_sr: Option<f64>,
+        active_mod: &str,
+    ) {
+        let now_s = ms_data::store::now() as i64;
+        let key = StdViewKey {
+            db_rev: self.db_rev,
+            history_len: history.records.len(),
+            top_len: history.top_plays.len(),
+            tab: self.tab,
+            pp_mod: self.pp_mod.clone(),
+            query: self.query.trim().to_string(),
+            skills: self.skills.iter().cloned().collect(),
+            min_sr_bp: (self.min_sr * 100.0).round() as i64,
+            max_sr_bp: (self.max_sr * 100.0).round() as i64,
+            sort: self.sort,
+            played_filter: self.played_filter,
+            random_mode: self.random_mode,
+            random_seed: self.random_seed,
+            show_snoozed: self.show_snoozed,
+            snooze_bucket: now_s / 60,
+        };
+        if self.view_key.as_ref() == Some(&key) {
+            return;
+        }
+        let (where_sql, args) = self.build_where(now_s);
+        let fast_sql = self.tab == StdTab::Library
+            && !self.random_mode
+            && self.sort != StdSort::Recommended
+            && self.played_filter == PlayedFilter::All;
+
+        let mut visible = Vec::new();
+        let mut visible_total = 0usize;
+
+        with_std_db(|conn| {
+            if fast_sql {
+                let count_sql = format!("SELECT COUNT(*) FROM std_maps {where_sql}");
+                visible_total = conn
+                    .query_row(&count_sql, rusqlite::params_from_iter(args.iter()), |r| r.get::<_, i64>(0))
+                    .unwrap_or(0)
+                    .max(0) as usize;
+                let page_sql = format!("{SELECT_STD_MAP_COLS} {where_sql} {} LIMIT {MAX_SHOWN}", self.order_sql());
+                if let Ok(mut stmt) = conn.prepare(&page_sql) {
+                    if let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(args.iter()), row_to_entry) {
+                        visible = rows.flatten().collect();
+                    }
+                }
+                return Ok(());
+            }
+
+            let stream_sql = format!("{SELECT_STD_MAP_COLS} {where_sql} {}", self.order_sql());
+            let mut stmt = conn.prepare(&stream_sql)?;
+            let mut rows = stmt.query(rusqlite::params_from_iter(args.iter()))?;
+
+            let target_pp = ref_pp.unwrap_or(0.0);
+            let top1_pp = top_stats.map(|(t1, _, _, _)| t1).unwrap_or(target_pp * 1.25);
+
+            // Bounded accumulators: never hold the entire library in RAM.
+            let mut by_skill: std::collections::BTreeMap<String, Vec<(u64, StdPlaylistEntry)>> =
+                std::collections::BTreeMap::new();
+            let mut top_scored: Vec<(f64, StdPlaylistEntry)> = Vec::with_capacity(MAX_SHOWN + 1);
+
+            while let Ok(Some(r)) = rows.next() {
+                let Ok(e) = row_to_entry(r) else { continue };
+                let pb = pb_map
+                    .get(e.path.as_path())
+                    .copied()
+                    .or_else(|| e.bid.filter(|&b| b > 0).and_then(|b| pb_by_bid.get(&b).copied()));
+                let played = pb.is_some();
+                match self.played_filter {
+                    PlayedFilter::All => {}
+                    PlayedFilter::Played if !played => continue,
+                    PlayedFilter::Unplayed if played => continue,
+                    _ => {}
+                }
+                if self.tab == StdTab::Pp {
+                    let (_, eff_ss) = e.for_mod(active_mod);
+                    if let Some(pb_pp) = pb.and_then(|p| p.pp) {
+                        if eff_ss > 0.0 && pb_pp >= eff_ss * 0.99 {
+                            continue;
+                        }
+                    }
+                    if let Some(bid) = e.bid {
+                        if let Some(&top_pp) = top_by_bid.get(&bid) {
+                            if eff_ss > 0.0 && top_pp >= eff_ss * 0.97 {
+                                continue;
+                            }
+                        }
+                    }
+                    if let Some(floor) = floor_pp {
+                        if eff_ss * 0.95 < floor {
+                            continue;
+                        }
+                    }
+                    if self.random_mode {
+                        if let Some((top1, _, _, _)) = top_stats {
+                            if eff_ss * 0.85 > top1 * 1.35 {
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                visible_total += 1;
+
+                if self.random_mode {
+                    let h = path_hash(&e.path, self.random_seed);
+                    let bucket = by_skill.entry(e.primary_skill.clone()).or_default();
+                    if bucket.len() < MAX_SHOWN {
+                        bucket.push((h, e));
+                        if bucket.len() == MAX_SHOWN {
+                            bucket.sort_by_key(|(k, _)| *k);
+                        }
+                    } else if let Some(last) = bucket.last() {
+                        if h < last.0 {
+                            let pos = bucket.partition_point(|(k, _)| *k <= h);
+                            bucket.insert(pos, (h, e));
+                            bucket.truncate(MAX_SHOWN);
+                        }
+                    }
+                } else if self.sort == StdSort::Recommended {
+                    let (eff_sr, eff_ss) = e.for_mod(active_mod);
+                    let est_98 = eff_ss * 0.85;
+                    let score = if target_pp > 10.0 {
+                        let gain = est_98 - target_pp;
+                        let mut s = -gain.abs();
+                        if gain > 0.0 && est_98 <= top1_pp * 1.25 {
+                            s += 25.0;
+                        }
+                        if let Some(sr) = ref_sr {
+                            s -= (eff_sr - sr).abs() * 12.0;
+                        }
+                        s
+                    } else if let Some(sr) = ref_sr {
+                        -(eff_sr - sr).abs()
+                    } else {
+                        eff_ss
+                    };
+                    if top_scored.len() < MAX_SHOWN {
+                        top_scored.push((score, e));
+                        if top_scored.len() == MAX_SHOWN {
+                            top_scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+                        }
+                    } else if let Some(last) = top_scored.last() {
+                        if score > last.0 {
+                            let pos = top_scored.partition_point(|(s, _)| *s >= score);
+                            top_scored.insert(pos, (score, e));
+                            top_scored.truncate(MAX_SHOWN);
+                        }
+                    }
+                } else if visible.len() < MAX_SHOWN {
+                    visible.push(e);
+                }
+            }
+
+            if self.random_mode {
+                let mut buckets: Vec<Vec<(u64, StdPlaylistEntry)>> = by_skill
+                    .into_values()
+                    .map(|mut b| {
+                        b.sort_by_key(|(k, _)| *k);
+                        b
+                    })
+                    .collect();
+                buckets.sort_by_key(|b| {
+                    b.first()
+                        .map_or(0, |(_, e)| path_hash(&e.path, self.random_seed ^ 0xA5A5_A5A5))
+                });
+                let mut round = 0usize;
+                while visible.len() < MAX_SHOWN {
+                    let mut added_any = false;
+                    for b in &mut buckets {
+                        if visible.len() >= MAX_SHOWN {
+                            break;
+                        }
+                        if round < b.len() {
+                            visible.push(b[round].1.clone());
+                            added_any = true;
+                        }
+                    }
+                    if !added_any {
+                        break;
+                    }
+                    round += 1;
+                }
+            } else if self.sort == StdSort::Recommended {
+                top_scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+                visible = top_scored.into_iter().map(|(_, e)| e).collect();
+            }
+            Ok(())
+        });
+
+        self.visible = visible;
+        self.visible_total = visible_total;
+        self.view_key = Some(key);
     }
 
     pub fn apply_prefs(&mut self, p: &crate::settings::StdDisplay) {
@@ -690,131 +1101,119 @@ impl StdPlaylist {
     }
 
     pub fn save_if_dirty(&mut self) {
-        if !self.dirty {
-            return;
-        }
-        with_std_db(|conn| {
-            if let Ok(tx) = conn.unchecked_transaction() {
-                for e in &self.entries {
-                    let _ = upsert_map(&tx, e);
-                }
-                let _ = tx.commit();
-            }
-            Ok(())
-        });
-        self.dirty = false;
+        self.refresh_summary();
     }
 
     /// Insert or update an entry for `(path, mods, rate)`, deduplicating across stable/lazer by `bid` when present.
     pub fn record(&mut self, path: PathBuf, rep: &StdReport) -> bool {
-        let next = StdPlaylistEntry::from_report(path.clone(), rep);
-        if let Some(existing) = self.entries.iter_mut().find(|e| {
-            e.path == path || (next.bid.is_some_and(|b| b > 0) && e.bid == next.bid)
-        }) {
-            if existing.path == path
-                && (existing.rate - next.rate).abs() < 1e-3
-                && existing.mods == next.mods
-                && (existing.stars - next.stars).abs() < 1e-3
+        let mut next = StdPlaylistEntry::from_report(path.clone(), rep);
+        let path_s = path.to_string_lossy().into_owned();
+        let bid_pos = next.bid.filter(|&b| b > 0);
+        let existing: Option<(String, f64, String, f64, i64)> = with_std_db(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT path, rate, mods, stars, snoozed_until FROM std_maps
+                 WHERE path = ?1 OR (?2 IS NOT NULL AND bid = ?2)
+                 ORDER BY CASE WHEN path = ?1 THEN 0 ELSE 1 END
+                 LIMIT 1",
+            )?;
+            let mut rows = stmt.query(params![&path_s, bid_pos])?;
+            if let Some(r) = rows.next()? {
+                Ok(Some((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            } else {
+                Ok(None)
+            }
+        })
+        .flatten();
+
+        if let Some((keep_path, old_rate, old_mods, old_stars, keep_snooze)) = existing {
+            if keep_path == path_s
+                && (old_rate - next.rate).abs() < 1e-3
+                && old_mods == next.mods
+                && (old_stars - next.stars).abs() < 1e-3
             {
-                existing.added_at = next.added_at;
                 with_std_db(|conn| {
                     conn.execute(
                         "UPDATE std_maps SET added_at=?1 WHERE path=?2",
-                        params![existing.added_at, existing.path.to_string_lossy().as_ref()],
+                        params![next.added_at, &keep_path],
                     )
                 });
+                self.db_rev = self.db_rev.wrapping_add(1);
                 return false;
             }
-            let keep_path = existing.path.clone();
-            let keep_snooze = existing.snoozed_until;
-            *existing = next.clone();
-            existing.path = keep_path;
-            existing.snoozed_until = keep_snooze;
-            with_std_db(|conn| upsert_map(conn, existing));
-            return true;
-        } else {
-            self.entries.push(next.clone());
+            next.path = PathBuf::from(keep_path);
+            next.snoozed_until = keep_snooze;
         }
         with_std_db(|conn| upsert_map(conn, &next));
+        self.db_rev = self.db_rev.wrapping_add(1);
         true
     }
 
     pub fn remove(&mut self, path: &PathBuf) {
-        let before = self.entries.len();
-        self.entries.retain(|e| &e.path != path);
-        if self.entries.len() != before {
-            with_std_db(|conn| {
-                conn.execute(
-                    "DELETE FROM std_maps WHERE path=?1",
-                    params![path.to_string_lossy().as_ref()],
-                )
-            });
+        let ps = path.to_string_lossy();
+        let removed = with_std_db(|conn| {
+            let n = conn.execute("DELETE FROM std_maps WHERE path=?1", params![ps.as_ref()])?;
+            let _ = conn.execute("DELETE FROM std_map_skills WHERE path=?1", params![ps.as_ref()]);
+            Ok(n)
+        })
+        .unwrap_or(0);
+        if removed > 0 {
+            if self.last_picked.as_ref() == Some(path) {
+                self.last_picked = None;
+                self.picked_entry = None;
+                self.picked_cache_key = None;
+            }
+            self.db_rev = self.db_rev.wrapping_add(1);
         }
     }
 
-    pub fn filtered_indices(&self) -> Vec<usize> {
-        let q = self.query.trim();
-        let now_s = ms_data::store::now() as i64;
-        let mut idx: Vec<usize> = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| {
-                (self.show_snoozed || e.snoozed_until <= now_s)
-                    && e.matches(q, &self.skills, self.min_sr, self.max_sr)
-            })
-            .map(|(i, _)| i)
-            .collect();
-        match self.sort {
-            StdSort::Recommended | StdSort::Recent => idx.sort_by(|&a, &b| self.entries[b].added_at.cmp(&self.entries[a].added_at)),
-            StdSort::Stars => idx.sort_by(|&a, &b| self.entries[b].stars.total_cmp(&self.entries[a].stars)),
-            StdSort::Bpm => idx.sort_by(|&a, &b| self.entries[b].bpm_main.total_cmp(&self.entries[a].bpm_main)),
-            StdSort::Pp => idx.sort_by(|&a, &b| self.entries[b].ss_pp.total_cmp(&self.entries[a].ss_pp)),
-            StdSort::Title => idx.sort_by(|&a, &b| {
-                self.entries[a]
-                    .title
-                    .to_ascii_lowercase()
-                    .cmp(&self.entries[b].title.to_ascii_lowercase())
-            }),
-        }
-        idx
-    }
-
-    /// Cycle through the given filtered indices (simple deterministic next after `last_picked`).
-    pub fn pick_next_from(&mut self, filtered: &[usize]) -> Option<StdPlaylistEntry> {
-        if filtered.is_empty() {
+    /// Cycle through the currently visible page (deterministic next after `last_picked`).
+    pub fn pick_next(&mut self) -> Option<StdPlaylistEntry> {
+        if self.visible.is_empty() {
             return None;
         }
         let pos = self
             .last_picked
             .as_ref()
-            .and_then(|p| filtered.iter().position(|&i| &self.entries[i].path == p))
-            .map_or(0, |i| (i + 1) % filtered.len());
-        let picked = self.entries[filtered[pos]].clone();
+            .and_then(|p| self.visible.iter().position(|e| &e.path == p))
+            .map_or(0, |i| (i + 1) % self.visible.len());
+        let picked = self.visible[pos].clone();
         self.last_picked = Some(picked.path.clone());
+        self.picked_entry = Some(picked.clone());
+        self.picked_cache_key = Some((self.db_rev, picked.path.clone()));
         Some(picked)
     }
 
     /// Hide a map from picks for 12 hours.
     pub fn snooze_12h(&mut self, path: &PathBuf) {
-        if let Some(e) = self.entries.iter_mut().find(|e| &e.path == path) {
-            e.snoozed_until = ms_data::store::now() as i64 + 12 * 3600;
-            with_std_db(|conn| {
-                conn.execute(
-                    "UPDATE std_maps SET snoozed_until=?1 WHERE path=?2",
-                    params![e.snoozed_until, e.path.to_string_lossy().as_ref()],
-                )
-            });
+        let until = ms_data::store::now() as i64 + 12 * 3600;
+        let updated = with_std_db(|conn| {
+            conn.execute(
+                "UPDATE std_maps SET snoozed_until=?1 WHERE path=?2",
+                params![until, path.to_string_lossy().as_ref()],
+            )
+        })
+        .unwrap_or(0);
+        if updated > 0 {
+            self.db_rev = self.db_rev.wrapping_add(1);
         }
     }
 
     /// Insert an entry from a background library scan without overwriting an existing entry (deduping by path or `bid`).
     pub fn insert_scanned(&mut self, entry: StdPlaylistEntry) {
-        if !self.entries.iter().any(|e| {
-            e.path == entry.path || (entry.bid.is_some_and(|b| b > 0) && e.bid == entry.bid)
-        }) {
-            self.entries.push(entry);
-            self.dirty = true;
+        let ps = entry.path.to_string_lossy();
+        let bid_pos = entry.bid.filter(|&b| b > 0);
+        let exists = with_std_db(|conn| {
+            let n: i64 = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM std_maps WHERE path = ?1 OR (?2 IS NOT NULL AND bid = ?2))",
+                params![ps.as_ref(), bid_pos],
+                |r| r.get(0),
+            )?;
+            Ok(n != 0)
+        })
+        .unwrap_or(false);
+        if !exists {
+            with_std_db(|conn| upsert_map(conn, &entry));
+            self.db_rev = self.db_rev.wrapping_add(1);
         }
     }
 }
@@ -880,6 +1279,8 @@ impl App {
         });
         ui.add_space(px(4.));
 
+        self.std_playlist.refresh_summary();
+        self.std_playlist.refresh_history_caches(&self.std_history.records);
         let (_, hist_best_pp, _, _) = self.std_history.summary();
         let top_stats = self.std_history.top_stats();
         let top_by_bid: std::collections::HashMap<i64, f64> = self
@@ -889,12 +1290,6 @@ impl App {
             .map(|p| (p.bid, p.pp))
             .collect();
         // Build O(1) PB lookup maps keyed by path AND by bid (so stable/lazer PBs match across different paths).
-        let path_to_bid: std::collections::HashMap<&std::path::Path, i64> = self
-            .std_playlist
-            .entries
-            .iter()
-            .filter_map(|e| e.bid.filter(|&b| b > 0).map(|b| (e.path.as_path(), b)))
-            .collect();
         let better_pb = |r: &StdScoreRecord, cur: &StdScoreRecord| {
             r.pp.unwrap_or(-1.0)
                 .total_cmp(&cur.pp.unwrap_or(-1.0))
@@ -914,7 +1309,7 @@ impl App {
                     }
                 })
                 .or_insert(r);
-            if let Some(&bid) = path_to_bid.get(r.path.as_path()) {
+            if let Some(&bid) = self.std_playlist.hist_path_to_bid.get(r.path.as_path()) {
                 pb_by_bid
                     .entry(bid)
                     .and_modify(|cur| {
@@ -951,124 +1346,21 @@ impl App {
         } else {
             "NM".to_string()
         };
-        let compute_indices = |pl: &StdPlaylist| -> Vec<usize> {
-            let mut list: Vec<usize> = pl
-                .filtered_indices()
-                .into_iter()
-                .filter(|&i| {
-                    let played = lookup_pb(&pl.entries[i]).is_some();
-                    match pl.played_filter {
-                        PlayedFilter::All => true,
-                        PlayedFilter::Played => played,
-                        PlayedFilter::Unplayed => !played,
-                    }
-                })
-                .filter(|&i| {
-                    if pl.tab != StdTab::Pp {
-                        return true;
-                    }
-                    let e = &pl.entries[i];
-                    let (_, eff_ss) = e.for_mod(&active_mod);
-                    if let Some(pb_pp) = lookup_pb(e).and_then(|pb| pb.pp) {
-                        if eff_ss > 0.0 && pb_pp >= eff_ss * 0.99 {
-                            return false;
-                        }
-                    }
-                    // Skip maps already beaten with higher PP in the player's online top 100.
-                    if let Some(bid) = e.bid {
-                        if let Some(&top_pp) = top_by_bid.get(&bid) {
-                            if eff_ss > 0.0 && top_pp >= eff_ss * 0.97 {
-                                return false;
-                            }
-                        }
-                    }
-                    // When online top plays are synced, only show maps whose ~98% FC can enter the top 100.
-                    if let Some(floor) = floor_pp {
-                        if eff_ss * 0.95 < floor {
-                            return false;
-                        }
-                    }
-                    // When both PP and Random are active, cap recommendations to a realistically farmable range.
-                    if pl.random_mode {
-                        if let Some((top1, _, _, _)) = top_stats {
-                            if eff_ss * 0.85 > top1 * 1.35 {
-                                return false;
-                            }
-                        }
-                    }
-                    true
-                })
-                .collect();
-            if pl.random_mode {
-                // Deterministic pseudo-random shuffle diversified across primary skills (round-robin).
-                let hash = |idx: usize, seed: u64| -> u64 {
-                    let mut x = (idx as u64).wrapping_add(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-                    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-                    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-                    x ^ (x >> 31)
-                };
-                let mut by_skill: std::collections::BTreeMap<&str, Vec<usize>> = std::collections::BTreeMap::new();
-                for i in list {
-                    by_skill.entry(pl.entries[i].primary_skill.as_str()).or_default().push(i);
-                }
-                let mut buckets: Vec<Vec<usize>> = by_skill
-                    .into_values()
-                    .map(|mut b| {
-                        b.sort_by_key(|&i| hash(i, pl.random_seed));
-                        b
-                    })
-                    .collect();
-                // Shuffle bucket order as well so the first skill isn't always alphabetical.
-                buckets.sort_by_key(|b| b.first().map_or(0, |&i| hash(i, pl.random_seed ^ 0xA5A5_A5A5)));
-                let mut out = Vec::new();
-                let mut round = 0usize;
-                loop {
-                    let mut added_any = false;
-                    for b in &buckets {
-                        if let Some(&i) = b.get(round) {
-                            out.push(i);
-                            added_any = true;
-                        }
-                    }
-                    if !added_any {
-                        break;
-                    }
-                    round += 1;
-                }
-                list = out;
-            } else if pl.sort == StdSort::Recommended {
-                let target_pp = ref_pp.unwrap_or(0.0);
-                let top1_pp = top_stats.map(|(t1, _, _, _)| t1).unwrap_or(target_pp * 1.25);
-                list.sort_by(|&a, &b| {
-                    let score = |i: usize| -> f64 {
-                        let e = &pl.entries[i];
-                        let (eff_sr, eff_ss) = e.for_mod(&active_mod);
-                        let est_98 = eff_ss * 0.85;
-                        if target_pp > 10.0 {
-                            let gain = est_98 - target_pp;
-                            let mut s = -gain.abs();
-                            if gain > 0.0 && est_98 <= top1_pp * 1.25 {
-                                s += 25.0; // sweet spot: beats #20 without being absurdly over-ranked
-                            }
-                            if let Some(sr) = ref_sr {
-                                s -= (eff_sr - sr).abs() * 12.0;
-                            }
-                            s
-                        } else if let Some(sr) = ref_sr {
-                            -(eff_sr - sr).abs()
-                        } else {
-                            eff_ss
-                        }
-                    };
-                    score(b).total_cmp(&score(a))
-                });
-            }
-            list
-        };
+        self.std_playlist.refresh_view(
+            &self.std_history,
+            top_stats,
+            &top_by_bid,
+            &pb_map,
+            &pb_by_bid,
+            ref_pp,
+            floor_pp,
+            ref_sr,
+            &active_mod,
+        );
+        self.std_playlist.refresh_picked();
 
-        let visible_for_pick = compute_indices(&self.std_playlist);
         if std::mem::take(&mut self.std_playlist.pending_next_key) {
-            if let Some(entry) = self.std_playlist.pick_next_from(&visible_for_pick) {
+            if let Some(entry) = self.std_playlist.pick_next() {
                 let txt = entry.search_text();
                 self.std_playlist.scan_status = format!("Copied: {txt}");
                 to_copy = Some(txt);
@@ -1081,12 +1373,12 @@ impl App {
         }
 
         ui.horizontal_wrapped(|ui| {
-            let can_next = !visible_for_pick.is_empty();
+            let can_next = !self.std_playlist.visible.is_empty();
             let next_resp = ui
                 .add_enabled(can_next, theme::Btn::new("Next").primary())
                 .on_hover_text("Copy the next matching standard map to clipboard.\nRight-click: snooze current pick for 12 h.");
             if next_resp.clicked() {
-                if let Some(entry) = self.std_playlist.pick_next_from(&visible_for_pick) {
+                if let Some(entry) = self.std_playlist.pick_next() {
                     let txt = entry.search_text();
                     self.std_playlist.scan_status = format!("Copied: {txt}");
                     to_copy = Some(txt);
@@ -1177,10 +1469,9 @@ impl App {
             ui.checkbox(&mut self.std_playlist.show_snoozed, "Snoozed");
         });
         {
-            let count = visible_for_pick.len();
-            let total = self.std_playlist.entries.len();
-            let now_s = ms_data::store::now() as i64;
-            let snoozed = self.std_playlist.entries.iter().filter(|e| e.snoozed_until > now_s).count();
+            let count = self.std_playlist.visible_total;
+            let total = self.std_playlist.total_count;
+            let snoozed = self.std_playlist.snoozed_count;
             let label = if count > MAX_SHOWN {
                 format!("{count} matching · showing top {MAX_SHOWN}")
             } else {
@@ -1202,21 +1493,13 @@ impl App {
         }
 
         ui.add_space(px(4.));
-        let max_recorded_sr = (self
-            .std_playlist
-            .entries
-            .iter()
-            .map(|e| e.stars)
-            .fold(0.0f64, f64::max)
-            * 10.0)
-            .ceil()
-            / 10.0;
-        let sr_ceil = if self.std_playlist.entries.is_empty() {
+        let max_recorded_sr = (self.std_playlist.max_stars * 10.0).ceil() / 10.0;
+        let sr_ceil = if self.std_playlist.total_count == 0 {
             12.0
         } else {
             max_recorded_sr.max(1.0)
         };
-        if !self.std_playlist.entries.is_empty() && self.std_playlist.max_sr > sr_ceil {
+        if self.std_playlist.total_count > 0 && self.std_playlist.max_sr > sr_ceil {
             self.std_playlist.max_sr = sr_ceil;
         }
         ui.horizontal(|ui| {
@@ -1287,10 +1570,9 @@ impl App {
                     for r in self.std_history.records.iter().rev().take(12) {
                         let label = self
                             .std_playlist
-                            .entries
-                            .iter()
-                            .find(|e| e.path == r.path)
-                            .map(|e| format!("{} [{}]", e.title, e.version))
+                            .recent_labels
+                            .get(&r.path)
+                            .cloned()
                             .unwrap_or_else(|| {
                                 r.path
                                     .file_stem()
@@ -1326,7 +1608,6 @@ impl App {
                 });
             ui.add_space(px(3.));
         }
-        let indices = visible_for_pick;
         // Pin Top Plays summary card at the bottom (matching mania's rec-status card).
         if let Some((top1, sweet, floor, avg_sr)) = top_stats {
             egui::Panel::bottom("std-rec-status")
@@ -1343,13 +1624,7 @@ impl App {
                 });
         }
         // Pin the currently picked map at the top using the same two-row card layout as the list.
-        if let Some(picked_idx) = self
-            .std_playlist
-            .last_picked
-            .as_ref()
-            .and_then(|p| self.std_playlist.entries.iter().position(|e| &e.path == p))
-        {
-            let e = &self.std_playlist.entries[picked_idx];
+        if let Some(e) = self.std_playlist.picked_entry.clone() {
             let (eff_sr, eff_ss) = e.for_mod(&active_mod);
             let pick_bg = self.card_bgs.get_by_path(&e.path).cloned();
             let frame = theme::card_frame(theme::ROW_CURRENT)
@@ -1424,32 +1699,31 @@ impl App {
             });
             ui.add_space(px(3.));
         }
-        if self.std_playlist.entries.is_empty() {
+        if self.std_playlist.total_count == 0 {
             theme::card(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = px(4.);
                 ui.label(RichText::new("Your osu!standard playlist is empty").strong().color(TEXT));
                 theme::dim(ui, "Select standard maps in osu! to automatically add them here (stored separately in std.db so mania ratings and playlists stay isolated).");
             });
-        } else if indices.is_empty() {
+        } else if self.std_playlist.visible.is_empty() {
             theme::card(ui, |ui| {
                 theme::dim(ui, "No standard maps match the current filter.");
             });
         } else {
-            let shown_total = indices.len();
-            let cap = shown_total.min(MAX_SHOWN);
+            let shown_total = self.std_playlist.visible_total;
+            let visible_rows = self.std_playlist.visible.clone();
             ScrollArea::vertical()
                 .id_salt("std-playlist-rows")
                 .auto_shrink([false, false])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = px(4.);
-                for &idx in indices.iter().take(cap) {
-                    let e = &self.std_playlist.entries[idx];
+                for (row_idx, e) in visible_rows.iter().enumerate() {
                     let (eff_sr, eff_ss) = e.for_mod(&active_mod);
                     let pb_opt = lookup_pb(e);
                     let is_picked = self.std_playlist.last_picked.as_ref() == Some(&e.path);
                     let row_bg = self.card_bgs.get_by_path(&e.path).cloned();
-                    let row = ui.scope_builder(egui::UiBuilder::new().id_salt(("std-row", idx)).sense(Sense::click()), |ui| {
+                    let row = ui.scope_builder(egui::UiBuilder::new().id_salt(("std-row", row_idx)).sense(Sense::click()), |ui| {
                         ui.style_mut().interaction.selectable_labels = false;
                         ui.spacing_mut().item_spacing.y = px(2.);
                         let hovered = ui.response().hovered();
@@ -1627,8 +1901,6 @@ impl App {
         if self.std_playlist.scanning {
             return;
         }
-        let existing: std::collections::HashSet<PathBuf> =
-            self.std_playlist.entries.iter().map(|e| e.path.clone()).collect();
         let mail = self.mail.clone();
         self.std_playlist.scan_cancel.store(false, std::sync::atomic::Ordering::Relaxed);
         self.std_playlist.scan_added.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -1641,17 +1913,35 @@ impl App {
             .spawn(move || {
                 const MAX_NEW: usize = 500;
                 let mut added = 0usize;
-                let mut seen = existing;
+                // Deduplicate against SQLite directly (O(1) RAM regardless of library size)
+                // plus at most MAX_NEW newly added paths from this run.
+                let db_conn = open_std_db().ok();
+                let mut seen_new: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
                 let mut try_add = |p: PathBuf| -> bool {
                     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                         return true;
                     }
-                    if seen.contains(&p) || ms_std::read_osu_mode(&p) != Some(0) {
+                    if seen_new.contains(&p) {
+                        return false;
+                    }
+                    if let Some(ref conn) = db_conn {
+                        let exists: i64 = conn
+                            .query_row(
+                                "SELECT EXISTS(SELECT 1 FROM std_maps WHERE path = ?1)",
+                                params![p.to_string_lossy().as_ref()],
+                                |r| r.get(0),
+                            )
+                            .unwrap_or(0);
+                        if exists != 0 {
+                            return false;
+                        }
+                    }
+                    if ms_std::read_osu_mode(&p) != Some(0) {
                         return false;
                     }
                     let Ok(bytes) = std::fs::read(&p) else { return false };
                     let Ok(rep) = ms_std::analyze_bytes(&bytes, 1.0, "") else { return false };
-                    seen.insert(p.clone());
+                    seen_new.insert(p.clone());
                     mail.send(crate::app::Msg::StdScanEntry(Box::new(
                         StdPlaylistEntry::from_report(p, &rep),
                     )));
@@ -1752,24 +2042,20 @@ impl App {
                 });
 
                 // Library skillset distribution card
-                if !self.std_playlist.entries.is_empty() {
-                    let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
-                    for e in &self.std_playlist.entries {
-                        *counts.entry(e.primary_skill.as_str()).or_default() += 1;
-                    }
-                    let mut sorted: Vec<(&str, usize)> = counts.into_iter().collect();
-                    sorted.sort_by(|a, b| b.1.cmp(&a.1));
-                    let max_c = sorted.first().map_or(1, |x| x.1).max(1) as f32;
+                self.std_playlist.refresh_summary();
+                if self.std_playlist.total_count > 0 {
+                    let max_c = self.std_playlist.skill_counts.first().map_or(1, |x| x.1).max(1) as f32;
                     theme::card(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = px(3.);
                         ui.label(
-                            RichText::new(format!("Indexed Library Skills ({} maps)", self.std_playlist.entries.len()))
+                            RichText::new(format!("Indexed Library Skills ({} maps)", self.std_playlist.total_count))
                                 .strong()
                                 .color(TEXT)
                                 .size(theme::small()),
                         );
-                        for (skill, c) in sorted {
+                        for (skill, c) in &self.std_playlist.skill_counts {
+                            let c = *c;
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = px(6.);
                                 ui.allocate_ui_with_layout(
@@ -1777,7 +2063,7 @@ impl App {
                                     Layout::left_to_right(Align::Center),
                                     |ui| {
                                         ui.set_width(px(88.));
-                                        ui.label(RichText::new(skill).color(DIM).size(theme::small()));
+                                        ui.label(RichText::new(skill.as_str()).color(DIM).size(theme::small()));
                                     },
                                 );
                                 let bar_w = (ui.available_width() - px(46.)).max(px(24.));
