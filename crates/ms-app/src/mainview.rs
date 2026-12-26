@@ -666,12 +666,49 @@ impl App {
                     .and_then(|r| r.reform_isor.as_ref().or(r.reform_legacy.as_ref()))
                     .map(|e| (e.dp, a.rate))
             });
+            let ladder_base = self.analysis().filter(|a| a.std_report.is_none()).map(|a| {
+                let pred_acc = self.card.as_ref().filter(|c| c.sure).map(|c| c.acc_mid);
+                (a.rate, pred_acc)
+            });
             egui::ComboBox::from_id_salt("rate_preview")
                 .selected_text(RichText::new(&rate_label).color(if self.preview_rate.is_some() { ACCENT } else { TEXT }))
                 .width(px(62.))
                 .show_ui(ui, |ui| {
                     if ui.selectable_label(self.preview_rate.is_none(), "Live (osu!)").clicked() {
                         next_rate = Some(None);
+                    }
+                    if let Some((cur_rate, pred_acc)) = ladder_base {
+                        ui.separator();
+                        theme::dim_small(ui, "Rate Ladder (Comfort → Push)");
+                        let snap = |r: f64| ((r * 20.0).round() / 20.0).clamp(0.50, 2.00);
+                        let steps: [(&str, f64, &str); 3] = if let Some(acc) = pred_acc {
+                            let cur_miss = (1.0 - acc).clamp(0.005, 0.30);
+                            let rate_for = |goal: f64| {
+                                let ratio = ((1.0 - goal) / cur_miss).clamp(0.15, 6.0);
+                                snap(cur_rate * ratio.powf(1.0 / 4.5))
+                            };
+                            [
+                                ("Comfort (~97.5%)", rate_for(0.975), "Learn pattern & timing cleanly before speeding up."),
+                                ("Target (~96.0%)", rate_for(0.960), "Balanced improvement rate; step up +0.05× once you clear ≥96%."),
+                                ("Push (~93.5%)", rate_for(0.935), "Speed & stamina push rate slightly above comfort."),
+                            ]
+                        } else {
+                            [
+                                ("Comfort (-0.10×)", snap(cur_rate - 0.10), "Slower rate to learn pattern reading cleanly."),
+                                ("Current", snap(cur_rate), "Current selected rate."),
+                                ("Push (+0.05×)", snap(cur_rate + 0.05), "Step up +0.05× once comfortable."),
+                            ]
+                        };
+                        for (lbl, r, tip) in steps {
+                            let active = self.preview_rate.is_some_and(|p| (p - r).abs() < 1e-4);
+                            if ui
+                                .selectable_label(active, format!("{lbl}  →  {r:.2}x"))
+                                .on_hover_text(tip)
+                                .clicked()
+                            {
+                                next_rate = Some(Some(r));
+                            }
+                        }
                     }
                     ui.separator();
                     for &r in &[0.75, 0.80, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20, 1.25, 1.30, 1.40, 1.50] {
