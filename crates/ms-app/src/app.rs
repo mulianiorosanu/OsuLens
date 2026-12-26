@@ -602,6 +602,12 @@ impl App {
                 if !extra_line.is_empty() {
                     lines.push(extra_line);
                 }
+                if let Some(coach) = crate::timing_stats::post_play_tip(v.acc, v.rate, v.stats, self.last_timing.as_ref()) {
+                    lines.push(vec![fmt::small(coach)]);
+                }
+                if let Some((nps, at_ms)) = self.analysis().and_then(|a| a.peak_nps) {
+                    tip.push_str(&format!("\nPeak density: {nps:.1} NPS at {}", crate::fmt::clock(at_ms / 1000.0)));
+                }
                 self.result = Some((lines, tip));
                 self.result_dan = result_dan;
                 self.session_plays = self.session_plays.saturating_add(1);
