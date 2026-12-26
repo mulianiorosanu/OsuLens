@@ -590,6 +590,34 @@ fn path_hash(path: &std::path::Path, seed: u64) -> u64 {
     x ^ (x >> 31)
 }
 
+fn recommended_score(
+    e: &StdPlaylistEntry,
+    active_mod: &str,
+    ref_pp: Option<f64>,
+    top_stats: Option<(f64, f64, f64, f64)>,
+    ref_sr: Option<f64>,
+) -> f64 {
+    let target_pp = ref_pp.unwrap_or(0.0);
+    let top1_pp = top_stats.map(|(t1, _, _, _)| t1).unwrap_or(target_pp * 1.25);
+    let (eff_sr, eff_ss) = e.for_mod(active_mod);
+    let est_98 = eff_ss * 0.85;
+    if target_pp > 10.0 {
+        let gain = est_98 - target_pp;
+        let mut s = -gain.abs();
+        if gain > 0.0 && est_98 <= top1_pp * 1.25 {
+            s += 25.0;
+        }
+        if let Some(sr) = ref_sr {
+            s -= (eff_sr - sr).abs() * 12.0;
+        }
+        s
+    } else if let Some(sr) = ref_sr {
+        -(eff_sr - sr).abs()
+    } else {
+        eff_ss
+    }
+}
+
 pub struct StdPlaylist {
     pub tab: StdTab,
     pub pp_mod: String,
@@ -621,6 +649,9 @@ pub struct StdPlaylist {
     view_key: Option<StdViewKey>,
     visible: Vec<StdPlaylistEntry>,
     visible_total: usize,
+    pick_offset: usize,
+    pick_rec_cursor: Option<(f64, String)>,
+    pick_rand_cursor: Option<(u64, String)>,
     picked_entry: Option<StdPlaylistEntry>,
     picked_cache_key: Option<(u64, PathBuf)>,
     recent_cache_key: Option<(u64, usize)>,
@@ -686,6 +717,9 @@ impl StdPlaylist {
             view_key: None,
             visible: Vec::new(),
             visible_total: 0,
+            pick_offset: 0,
+            pick_rec_cursor: None,
+            pick_rand_cursor: None,
             picked_entry: None,
             picked_cache_key: None,
             recent_cache_key: None,
@@ -807,12 +841,64 @@ impl StdPlaylist {
 
     fn order_sql(&self) -> &'static str {
         match self.sort {
-            StdSort::Recommended | StdSort::Recent => "ORDER BY added_at DESC",
-            StdSort::Stars => "ORDER BY stars DESC",
-            StdSort::Bpm => "ORDER BY bpm_main DESC",
-            StdSort::Pp => "ORDER BY ss_pp DESC",
-            StdSort::Title => "ORDER BY LOWER(title) ASC",
+            StdSort::Recommended | StdSort::Recent => "ORDER BY added_at DESC, path ASC",
+            StdSort::Stars => "ORDER BY stars DESC, path ASC",
+            StdSort::Bpm => "ORDER BY bpm_main DESC, path ASC",
+            StdSort::Pp => "ORDER BY ss_pp DESC, path ASC",
+            StdSort::Title => "ORDER BY LOWER(title) ASC, path ASC",
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn matches_runtime_filters(
+        &self,
+        e: &StdPlaylistEntry,
+        top_stats: Option<(f64, f64, f64, f64)>,
+        top_by_bid: &std::collections::HashMap<i64, f64>,
+        pb_map: &std::collections::HashMap<&std::path::Path, &StdScoreRecord>,
+        pb_by_bid: &std::collections::HashMap<i64, &StdScoreRecord>,
+        floor_pp: Option<f64>,
+        active_mod: &str,
+    ) -> bool {
+        let pb = pb_map
+            .get(e.path.as_path())
+            .copied()
+            .or_else(|| e.bid.filter(|&b| b > 0).and_then(|b| pb_by_bid.get(&b).copied()));
+        let played = pb.is_some();
+        match self.played_filter {
+            PlayedFilter::All => {}
+            PlayedFilter::Played if !played => return false,
+            PlayedFilter::Unplayed if played => return false,
+            _ => {}
+        }
+        if self.tab == StdTab::Pp {
+            let (_, eff_ss) = e.for_mod(active_mod);
+            if let Some(pb_pp) = pb.and_then(|p| p.pp) {
+                if eff_ss > 0.0 && pb_pp >= eff_ss * 0.99 {
+                    return false;
+                }
+            }
+            if let Some(bid) = e.bid {
+                if let Some(&top_pp) = top_by_bid.get(&bid) {
+                    if eff_ss > 0.0 && top_pp >= eff_ss * 0.97 {
+                        return false;
+                    }
+                }
+            }
+            if let Some(floor) = floor_pp {
+                if eff_ss * 0.95 < floor {
+                    return false;
+                }
+            }
+            if self.random_mode {
+                if let Some((top1, _, _, _)) = top_stats {
+                    if eff_ss * 0.85 > top1 * 1.35 {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -878,9 +964,6 @@ impl StdPlaylist {
             let mut stmt = conn.prepare(&stream_sql)?;
             let mut rows = stmt.query(rusqlite::params_from_iter(args.iter()))?;
 
-            let target_pp = ref_pp.unwrap_or(0.0);
-            let top1_pp = top_stats.map(|(t1, _, _, _)| t1).unwrap_or(target_pp * 1.25);
-
             // Bounded accumulators: never hold the entire library in RAM.
             let mut by_skill: std::collections::BTreeMap<String, Vec<(u64, StdPlaylistEntry)>> =
                 std::collections::BTreeMap::new();
@@ -888,43 +971,8 @@ impl StdPlaylist {
 
             while let Ok(Some(r)) = rows.next() {
                 let Ok(e) = row_to_entry(r) else { continue };
-                let pb = pb_map
-                    .get(e.path.as_path())
-                    .copied()
-                    .or_else(|| e.bid.filter(|&b| b > 0).and_then(|b| pb_by_bid.get(&b).copied()));
-                let played = pb.is_some();
-                match self.played_filter {
-                    PlayedFilter::All => {}
-                    PlayedFilter::Played if !played => continue,
-                    PlayedFilter::Unplayed if played => continue,
-                    _ => {}
-                }
-                if self.tab == StdTab::Pp {
-                    let (_, eff_ss) = e.for_mod(active_mod);
-                    if let Some(pb_pp) = pb.and_then(|p| p.pp) {
-                        if eff_ss > 0.0 && pb_pp >= eff_ss * 0.99 {
-                            continue;
-                        }
-                    }
-                    if let Some(bid) = e.bid {
-                        if let Some(&top_pp) = top_by_bid.get(&bid) {
-                            if eff_ss > 0.0 && top_pp >= eff_ss * 0.97 {
-                                continue;
-                            }
-                        }
-                    }
-                    if let Some(floor) = floor_pp {
-                        if eff_ss * 0.95 < floor {
-                            continue;
-                        }
-                    }
-                    if self.random_mode {
-                        if let Some((top1, _, _, _)) = top_stats {
-                            if eff_ss * 0.85 > top1 * 1.35 {
-                                continue;
-                            }
-                        }
-                    }
+                if !self.matches_runtime_filters(&e, top_stats, top_by_bid, pb_map, pb_by_bid, floor_pp, active_mod) {
+                    continue;
                 }
 
                 visible_total += 1;
@@ -945,31 +993,17 @@ impl StdPlaylist {
                         }
                     }
                 } else if self.sort == StdSort::Recommended {
-                    let (eff_sr, eff_ss) = e.for_mod(active_mod);
-                    let est_98 = eff_ss * 0.85;
-                    let score = if target_pp > 10.0 {
-                        let gain = est_98 - target_pp;
-                        let mut s = -gain.abs();
-                        if gain > 0.0 && est_98 <= top1_pp * 1.25 {
-                            s += 25.0;
-                        }
-                        if let Some(sr) = ref_sr {
-                            s -= (eff_sr - sr).abs() * 12.0;
-                        }
-                        s
-                    } else if let Some(sr) = ref_sr {
-                        -(eff_sr - sr).abs()
-                    } else {
-                        eff_ss
-                    };
+                    let score = recommended_score(&e, active_mod, ref_pp, top_stats, ref_sr);
                     if top_scored.len() < MAX_SHOWN {
                         top_scored.push((score, e));
                         if top_scored.len() == MAX_SHOWN {
-                            top_scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+                            top_scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.path.cmp(&b.1.path)));
                         }
                     } else if let Some(last) = top_scored.last() {
-                        if score > last.0 {
-                            let pos = top_scored.partition_point(|(s, _)| *s >= score);
+                        if score.total_cmp(&last.0).then_with(|| last.1.path.cmp(&e.path)).is_gt() {
+                            let pos = top_scored.partition_point(|(s, existing)| {
+                                s.total_cmp(&score).then_with(|| e.path.cmp(&existing.path)).is_gt()
+                            });
                             top_scored.insert(pos, (score, e));
                             top_scored.truncate(MAX_SHOWN);
                         }
@@ -1009,7 +1043,7 @@ impl StdPlaylist {
                     round += 1;
                 }
             } else if self.sort == StdSort::Recommended {
-                top_scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+                top_scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.path.cmp(&b.1.path)));
                 visible = top_scored.into_iter().map(|(_, e)| e).collect();
             }
             Ok(())
@@ -1017,6 +1051,9 @@ impl StdPlaylist {
 
         self.visible = visible;
         self.visible_total = visible_total;
+        self.pick_offset = 0;
+        self.pick_rec_cursor = None;
+        self.pick_rand_cursor = None;
         self.view_key = Some(key);
     }
 
@@ -1166,20 +1203,175 @@ impl StdPlaylist {
         }
     }
 
-    /// Cycle through the currently visible page (deterministic next after `last_picked`).
-    pub fn pick_next(&mut self) -> Option<StdPlaylistEntry> {
+    fn set_picked(&mut self, picked: StdPlaylistEntry, next_offset: usize, active_mod: &str, ref_pp: Option<f64>, top_stats: Option<(f64, f64, f64, f64)>, ref_sr: Option<f64>) {
+        self.pick_offset = next_offset;
+        if self.sort == StdSort::Recommended && !self.random_mode {
+            let s = recommended_score(&picked, active_mod, ref_pp, top_stats, ref_sr);
+            self.pick_rec_cursor = Some((s, picked.path.to_string_lossy().into_owned()));
+        }
+        self.last_picked = Some(picked.path.clone());
+        self.picked_cache_key = Some((self.db_rev, picked.path.clone()));
+        self.picked_entry = Some(picked);
+    }
+
+    /// Cycle through ALL matching maps (even past `MAX_SHOWN`) using O(1) RAM:
+    /// serves the first `MAX_SHOWN` from `self.visible`, then steps via SQLite `OFFSET` or keyset cursor.
+    #[allow(clippy::too_many_arguments)]
+    fn pick_next(
+        &mut self,
+        top_stats: Option<(f64, f64, f64, f64)>,
+        top_by_bid: &std::collections::HashMap<i64, f64>,
+        pb_map: &std::collections::HashMap<&std::path::Path, &StdScoreRecord>,
+        pb_by_bid: &std::collections::HashMap<i64, &StdScoreRecord>,
+        ref_pp: Option<f64>,
+        floor_pp: Option<f64>,
+        ref_sr: Option<f64>,
+        active_mod: &str,
+    ) -> Option<StdPlaylistEntry> {
         if self.visible.is_empty() {
             return None;
         }
-        let pos = self
-            .last_picked
-            .as_ref()
-            .and_then(|p| self.visible.iter().position(|e| &e.path == p))
-            .map_or(0, |i| (i + 1) % self.visible.len());
-        let picked = self.visible[pos].clone();
-        self.last_picked = Some(picked.path.clone());
-        self.picked_entry = Some(picked.clone());
-        self.picked_cache_key = Some((self.db_rev, picked.path.clone()));
+        if self.pick_offset >= self.visible_total.max(self.visible.len()) {
+            self.pick_offset = 0;
+            self.pick_rec_cursor = None;
+            self.pick_rand_cursor = None;
+        }
+        if self.pick_offset < self.visible.len() {
+            let picked = self.visible[self.pick_offset].clone();
+            let next_offset = self.pick_offset + 1;
+            self.set_picked(picked.clone(), next_offset, active_mod, ref_pp, top_stats, ref_sr);
+            return Some(picked);
+        }
+
+        // Beyond the cached top-25 page: fetch the next matching entry directly from SQLite in O(1) RAM.
+        let now_s = ms_data::store::now() as i64;
+        let (where_sql, args) = self.build_where(now_s);
+        let fast_sql = self.tab == StdTab::Library
+            && !self.random_mode
+            && self.sort != StdSort::Recommended
+            && self.played_filter == PlayedFilter::All;
+        let target_offset = self.pick_offset;
+
+        let fetched: Option<(StdPlaylistEntry, Option<(f64, String)>, Option<(u64, String)>)> = with_std_db(|conn| {
+            if fast_sql {
+                let sql = format!(
+                    "{SELECT_STD_MAP_COLS} {where_sql} {} LIMIT 1 OFFSET {}",
+                    self.order_sql(),
+                    target_offset
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                let mut rows = stmt.query(rusqlite::params_from_iter(args.iter()))?;
+                if let Some(r) = rows.next()? {
+                    return Ok(Some((row_to_entry(r)?, None, None)));
+                }
+                return Ok(None);
+            }
+
+            let stream_sql = format!("{SELECT_STD_MAP_COLS} {where_sql} {}", self.order_sql());
+            let mut stmt = conn.prepare(&stream_sql)?;
+            let mut rows = stmt.query(rusqlite::params_from_iter(args.iter()))?;
+
+            if !self.random_mode && self.sort != StdSort::Recommended {
+                let mut matched = 0usize;
+                while let Ok(Some(r)) = rows.next() {
+                    let Ok(e) = row_to_entry(r) else { continue };
+                    if !self.matches_runtime_filters(&e, top_stats, top_by_bid, pb_map, pb_by_bid, floor_pp, active_mod) {
+                        continue;
+                    }
+                    if matched == target_offset {
+                        return Ok(Some((e, None, None)));
+                    }
+                    matched += 1;
+                }
+                return Ok(None);
+            }
+
+            if !self.random_mode && self.sort == StdSort::Recommended {
+                let prev = self.pick_rec_cursor.clone().or_else(|| {
+                    self.visible.last().map(|e| {
+                        (
+                            recommended_score(e, active_mod, ref_pp, top_stats, ref_sr),
+                            e.path.to_string_lossy().into_owned(),
+                        )
+                    })
+                });
+                let mut best: Option<(f64, String, StdPlaylistEntry)> = None;
+                while let Ok(Some(r)) = rows.next() {
+                    let Ok(e) = row_to_entry(r) else { continue };
+                    if !self.matches_runtime_filters(&e, top_stats, top_by_bid, pb_map, pb_by_bid, floor_pp, active_mod) {
+                        continue;
+                    }
+                    let s = recommended_score(&e, active_mod, ref_pp, top_stats, ref_sr);
+                    let ps = e.path.to_string_lossy().into_owned();
+                    if let Some((prev_s, ref prev_p)) = prev {
+                        // Must come strictly after `(prev_s, prev_p)` in `(score DESC, path ASC)` order.
+                        let after = s.total_cmp(&prev_s).then_with(|| prev_p.cmp(&ps)).is_lt();
+                        if !after {
+                            continue;
+                        }
+                    }
+                    let better = match &best {
+                        None => true,
+                        Some((bs, bp, _)) => s.total_cmp(bs).then_with(|| bp.cmp(&ps)).is_gt(),
+                    };
+                    if better {
+                        best = Some((s, ps, e));
+                    }
+                }
+                return Ok(best.map(|(s, ps, e)| (e, Some((s, ps)), None)));
+            }
+
+            // Random mode beyond the first 25: walk all remaining matches via deterministic `(path_hash, path)` cursor.
+            let visible_paths: std::collections::HashSet<&std::path::Path> =
+                self.visible.iter().map(|e| e.path.as_path()).collect();
+            let prev = self.pick_rand_cursor.clone();
+            let mut best: Option<(u64, String, StdPlaylistEntry)> = None;
+            while let Ok(Some(r)) = rows.next() {
+                let Ok(e) = row_to_entry(r) else { continue };
+                if visible_paths.contains(e.path.as_path()) {
+                    continue;
+                }
+                if !self.matches_runtime_filters(&e, top_stats, top_by_bid, pb_map, pb_by_bid, floor_pp, active_mod) {
+                    continue;
+                }
+                let h = path_hash(&e.path, self.random_seed);
+                let ps = e.path.to_string_lossy().into_owned();
+                if let Some((prev_h, ref prev_p)) = prev {
+                    if (h, ps.as_str()) <= (prev_h, prev_p.as_str()) {
+                        continue;
+                    }
+                }
+                let better = match &best {
+                    None => true,
+                    Some((bh, bp, _)) => (h, ps.as_str()) < (*bh, bp.as_str()),
+                };
+                if better {
+                    best = Some((h, ps, e));
+                }
+            }
+            Ok(best.map(|(h, ps, e)| (e, None, Some((h, ps)))))
+        })
+        .flatten();
+
+        if let Some((picked, rec_cur, rand_cur)) = fetched {
+            self.pick_offset += 1;
+            if let Some(c) = rec_cur {
+                self.pick_rec_cursor = Some(c);
+            }
+            if let Some(c) = rand_cur {
+                self.pick_rand_cursor = Some(c);
+            }
+            self.last_picked = Some(picked.path.clone());
+            self.picked_cache_key = Some((self.db_rev, picked.path.clone()));
+            self.picked_entry = Some(picked.clone());
+            return Some(picked);
+        }
+
+        // Wrapped past the end of all matches: restart at the top of `self.visible`.
+        self.pick_rec_cursor = None;
+        self.pick_rand_cursor = None;
+        let picked = self.visible[0].clone();
+        self.set_picked(picked.clone(), 1, active_mod, ref_pp, top_stats, ref_sr);
         Some(picked)
     }
 
@@ -1360,7 +1552,16 @@ impl App {
         self.std_playlist.refresh_picked();
 
         if std::mem::take(&mut self.std_playlist.pending_next_key) {
-            if let Some(entry) = self.std_playlist.pick_next() {
+            if let Some(entry) = self.std_playlist.pick_next(
+                top_stats,
+                &top_by_bid,
+                &pb_map,
+                &pb_by_bid,
+                ref_pp,
+                floor_pp,
+                ref_sr,
+                &active_mod,
+            ) {
                 let txt = entry.search_text();
                 self.std_playlist.scan_status = format!("Copied: {txt}");
                 to_copy = Some(txt);
@@ -1378,7 +1579,16 @@ impl App {
                 .add_enabled(can_next, theme::Btn::new("Next").primary())
                 .on_hover_text("Copy the next matching standard map to clipboard.\nRight-click: snooze current pick for 12 h.");
             if next_resp.clicked() {
-                if let Some(entry) = self.std_playlist.pick_next() {
+                if let Some(entry) = self.std_playlist.pick_next(
+                    top_stats,
+                    &top_by_bid,
+                    &pb_map,
+                    &pb_by_bid,
+                    ref_pp,
+                    floor_pp,
+                    ref_sr,
+                    &active_mod,
+                ) {
                     let txt = entry.search_text();
                     self.std_playlist.scan_status = format!("Copied: {txt}");
                     to_copy = Some(txt);
@@ -1837,7 +2047,8 @@ impl App {
                         to_copy = Some(txt);
                     } else if resp.clicked() {
                         let txt = e.search_text();
-                        self.std_playlist.last_picked = Some(e.path.clone());
+                        self.std_playlist.set_picked(e.clone(), row_idx + 1, &active_mod, ref_pp, top_stats, ref_sr);
+                        self.std_playlist.pick_rand_cursor = None;
                         self.std_playlist.scan_status = format!("Copied: {txt}");
                         to_copy = Some(txt);
                     }
