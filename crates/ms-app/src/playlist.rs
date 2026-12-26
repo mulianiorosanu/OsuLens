@@ -1514,6 +1514,46 @@ impl App {
                         self.q.put(Task::ForceWarmup);
                     }
                 }
+                let phase_str = self.views[mode].phase.as_str();
+                if let Some((label, color, tip)) = match phase_str {
+                    "warmup" => Some((
+                        "Warming up",
+                        Color32::from_rgb(0xf6, 0xc4, 0x53),
+                        "Warming up: ease in with comfortable accuracy maps before pushing.",
+                    )),
+                    "build" => Some((
+                        "In form",
+                        Color32::from_rgb(0x4a, 0xde, 0x80),
+                        "Warmed up and steady: great window for balanced skill building.",
+                    )),
+                    "push" => Some((
+                        "Peak form",
+                        Color32::from_rgb(0x38, 0xbd, 0xf8),
+                        "Playing above baseline: ideal time to push speed, stamina, or new PBs.",
+                    )),
+                    "recover" => Some((
+                        "Recover",
+                        Color32::from_rgb(0x93, 0xc5, 0xfd),
+                        "Recent accuracy dip: ease off slightly to rebuild clean rhythm and control.",
+                    )),
+                    "fading" => Some((
+                        "Fatigue",
+                        Color32::from_rgb(0xfb, 0x92, 0x3c),
+                        "Session fatigue detected: switch to Goal → Control (97–98.5%) or take a short break.",
+                    )),
+                    _ => None,
+                } {
+                    egui::Frame::new()
+                        .fill(color.gamma_multiply(0.16))
+                        .stroke(Stroke::new(1.0, color.gamma_multiply(0.55)))
+                        .corner_radius(4.0)
+                        .inner_margin(egui::Margin::symmetric(6, 2))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(label).color(color).size(theme::small()).strong());
+                        })
+                        .response
+                        .on_hover_text(tip);
+                }
                 if let Some(on) = self.tracking {
                     if ui.add(theme::Btn::new(if on { "Tracking on" } else { "Tracking off" }).selected(on)).on_hover_text("Paused plays stay excluded after imports and restarts. Resume for the next play.").clicked() {
                         self.tracking_toggled(!on);
