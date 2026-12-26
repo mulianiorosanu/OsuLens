@@ -1040,6 +1040,7 @@ impl App {
         self.s.save();
         self.halt.store(true, Ordering::Relaxed);
         self.std_playlist.scan_cancel.store(true, Ordering::Relaxed);
+        crate::dan_cache::cancel_scan();
         self.viewer.stop();
         self.web_pause();
         crate::dan_cache::flush();

@@ -13,9 +13,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 static SCANNING: AtomicBool = AtomicBool::new(false);
+static CANCEL_SCAN: AtomicBool = AtomicBool::new(false);
 
 pub fn is_scanning() -> bool {
     SCANNING.load(Ordering::Relaxed)
+}
+
+pub fn cancel_scan() {
+    CANCEL_SCAN.store(true, Ordering::SeqCst);
 }
 
 struct ScanGuard(eframe::egui::Context);
@@ -34,11 +39,15 @@ pub fn scan_missing(jobs: Vec<(String, f64)>, ctx: eframe::egui::Context) -> boo
     if jobs.is_empty() || SCANNING.swap(true, Ordering::SeqCst) {
         return false;
     }
+    CANCEL_SCAN.store(false, Ordering::SeqCst);
     let lazer = ms_data::paths::lazer_data();
     let stable = ms_data::paths::stable_store();
     std::thread::spawn(move || {
         let _guard = ScanGuard(ctx.clone());
         for (sha, rate) in jobs {
+            if CANCEL_SCAN.load(Ordering::Relaxed) {
+                break;
+            }
             let key = make_key(&sha, rate, "");
             if contains(&key) {
                 continue;
