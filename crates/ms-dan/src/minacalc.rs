@@ -221,8 +221,13 @@ pub fn calc(chart: &Chart, rate: f64) -> Option<MsdScores> {
     } else {
         (NATIVE[1], NATIVE[2], (r - NATIVE[1]) / (NATIVE[2] - NATIVE[1]))
     };
-    let a = calc_native(chart, lo)?;
-    let b = calc_native(chart, hi)?;
+    let (a, b) = std::thread::scope(|s| {
+        let hi_job = s.spawn(|| calc_native(chart, hi));
+        let lo_res = calc_native(chart, lo);
+        let hi_res = hi_job.join().ok().flatten();
+        (lo_res, hi_res)
+    });
+    let (a, b) = (a?, b?);
     let lerp = |x: f64, y: f64| ((x + t * (y - x)).max(0.0) * 10000.0).round() / 10000.0;
     Some(MsdScores {
         overall: lerp(a.overall, b.overall),
