@@ -868,14 +868,14 @@ impl App {
                 let cached_reform = if c.keys == 4 {
                     c.sha.as_deref().and_then(|sha| {
                         let key = crate::dan_cache::make_key(sha, c.rate, "");
-                        crate::dan_cache::get(&key).and_then(|r| r.reform_isor.or(r.reform_legacy))
+                        crate::dan_cache::reform_summary(&key)
                     })
                 } else {
                     None
                 };
                 if let Some((lo, hi)) = dan_filter {
-                    let keep = cached_reform.as_ref().is_some_and(|e| {
-                        let idx = ((e.dp as isize) - 1).clamp(0, (ms_dan::estimators::DAN_ORDER.len() - 1) as isize) as usize;
+                    let keep = cached_reform.as_ref().is_some_and(|(dp, _)| {
+                        let idx = ((*dp as isize) - 1).clamp(0, (ms_dan::estimators::DAN_ORDER.len() - 1) as isize) as usize;
                         idx >= lo && idx <= hi
                     });
                     if !keep {
@@ -884,8 +884,8 @@ impl App {
                     }
                 }
                 let (number, mut sub) = row_text(c, mode, &units);
-                if let Some(ref e) = cached_reform {
-                    sub.insert(0, e.label.clone());
+                if let Some((_, ref label)) = cached_reform {
+                    sub.insert(0, label.clone());
                 }
                 let row_bg = self.card_bgs.get(c.sha.as_deref(), c.md5.as_deref(), c.set_id, c.installed).cloned();
                 let row = ui.scope_builder(UiBuilder::new().id_salt(i).sense(Sense::click()), |ui| {
@@ -1185,7 +1185,7 @@ impl App {
                         .filter_map(|c| {
                             let sha = c.sha.as_deref()?;
                             let key = crate::dan_cache::make_key(sha, c.rate, "");
-                            crate::dan_cache::get(&key).is_none().then(|| (sha.to_string(), c.rate))
+                            (!crate::dan_cache::contains(&key)).then(|| (sha.to_string(), c.rate))
                         })
                         .collect();
                     let scanning = crate::dan_cache::is_scanning();

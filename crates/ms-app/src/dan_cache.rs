@@ -7,7 +7,7 @@ use ms_dan::{
 };
 use ms_data::paths::cache;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -40,7 +40,7 @@ pub fn scan_missing(jobs: Vec<(String, f64)>, ctx: eframe::egui::Context) -> boo
         let _guard = ScanGuard(ctx.clone());
         for (sha, rate) in jobs {
             let key = make_key(&sha, rate, "");
-            if get(&key).is_some() {
+            if contains(&key) {
                 continue;
             }
             let path = ms_data::paths::local_file(&sha, &lazer)
@@ -67,7 +67,26 @@ const FLUSH_BATCH: usize = 25;
 
 struct Store {
     entries: BTreeMap<String, Value>,
+    summaries: HashMap<String, Option<(f64, String)>>,
     unsaved: usize,
+}
+
+fn summary_from_value(v: &Value) -> Option<(f64, String)> {
+    let pick = if v["reform_isor"].is_object() {
+        &v["reform_isor"]
+    } else if v["reform_legacy"].is_object() {
+        &v["reform_legacy"]
+    } else {
+        return None;
+    };
+    Some((pick["dp"].as_f64()?, pick["label"].as_str()?.to_string()))
+}
+
+fn summary_from_report(r: &DanReport) -> Option<(f64, String)> {
+    r.reform_isor
+        .as_ref()
+        .or(r.reform_legacy.as_ref())
+        .map(|e| (e.dp, e.label.clone()))
 }
 
 fn cache_file() -> PathBuf {
@@ -78,24 +97,35 @@ fn store() -> &'static Mutex<Store> {
     static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
     STORE.get_or_init(|| {
         let mut entries = BTreeMap::new();
+        let mut summaries = HashMap::new();
         if let Ok(raw) = std::fs::read_to_string(cache_file()) {
             if let Ok(v) = serde_json::from_str::<Value>(&raw) {
                 if v["version"].as_u64() == Some(CACHE_VERSION as u64) {
                     if let Some(obj) = v["entries"].as_object() {
                         for (k, val) in obj {
+                            summaries.insert(k.clone(), summary_from_value(val));
                             entries.insert(k.clone(), val.clone());
                         }
                     }
                 }
             }
         }
-        Mutex::new(Store { entries, unsaved: 0 })
+        Mutex::new(Store { entries, summaries, unsaved: 0 })
     })
 }
 
 pub fn make_key(sha256: &str, rate: f64, mods: &str) -> String {
     let rate_bp = (rate * 10000.0).round() as i64;
     format!("{sha256}|{rate_bp}|{mods}")
+}
+
+pub fn contains(key: &str) -> bool {
+    store().lock().is_ok_and(|g| g.entries.contains_key(key))
+}
+
+pub fn reform_summary(key: &str) -> Option<(f64, String)> {
+    let guard = store().lock().ok()?;
+    guard.summaries.get(key)?.clone()
 }
 
 pub fn get(key: &str) -> Option<DanReport> {
@@ -108,8 +138,10 @@ fn insert_locked(guard: &mut Store, key: String, report: &DanReport) {
     if guard.entries.len() >= MAX_ENTRIES && !guard.entries.contains_key(&key) {
         if let Some(first_key) = guard.entries.keys().next().cloned() {
             guard.entries.remove(&first_key);
+            guard.summaries.remove(&first_key);
         }
     }
+    guard.summaries.insert(key.clone(), summary_from_report(report));
     guard.entries.insert(key, to_json(report));
     guard.unsaved += 1;
 }
