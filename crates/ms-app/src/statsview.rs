@@ -304,7 +304,7 @@ fn history_chart(ui: &mut Ui, keys: i64, h: &[Month], peak: (i64, f64), page: &P
     let hint = hint(ui, &response, hints);
     if let Some(hover) = response.hover_pos().filter(|_| !response.dragged()) {
         let near_peak = (x(peak.0) - hover.x).abs() <= 6.;
-        let i = h.iter().enumerate().min_by(|a, b| (x(a.1.month) - hover.x).abs().total_cmp(&(x(b.1.month) - hover.x).abs())).unwrap().0;
+        let Some((i, _)) = h.iter().enumerate().min_by(|a, b| (x(a.1.month) - hover.x).abs().total_cmp(&(x(b.1.month) - hover.x).abs())) else { return };
         let e = if near_peak { h.iter().copied().find(|e| e.month == peak.0).unwrap_or(h[i]) } else { h[i] };
         let (m, v) = (e.month, e.level);
         plot.vline(x(m), (r.top() + 4.)..=(r.bottom() - 16.), Stroke::new(1., TEXT.gamma_multiply(0.35)));

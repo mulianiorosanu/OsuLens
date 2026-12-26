@@ -473,7 +473,7 @@ impl App {
             }
             if changed {
                 s.often = normalize_focus(s.often);
-                self.s.converts.get_mut(mode).unwrap().insert(target, s);
+                self.s.converts.entry(mode.to_string()).or_default().insert(target, s);
                 self.sync_rec();
             }
         }
