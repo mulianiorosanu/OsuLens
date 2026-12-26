@@ -388,12 +388,93 @@ impl App {
             }
         }
     }
+}
+
+struct PracticeGoal {
+    label: &'static str,
+    short: &'static str,
+    target: (f64, f64),
+    rates: (f64, f64),
+    tip: &'static str,
+}
+
+const PRACTICE_GOALS: &[PracticeGoal] = &[
+    PracticeGoal {
+        label: "Control / Accuracy (97–98.5%)",
+        short: "Control",
+        target: (0.97, 0.985),
+        rates: (0.75, 1.30),
+        tip: "Higher accuracy floor for clean reading, timing, and finger control without mashing.",
+    },
+    PracticeGoal {
+        label: "Balanced Growth (95–96.5%)",
+        short: "Balanced",
+        target: (0.95, 0.965),
+        rates: (0.75, 1.50),
+        tip: "Recommended default for steady all-around improvement.",
+    },
+    PracticeGoal {
+        label: "Speed / Push (92–94%)",
+        short: "Push",
+        target: (0.92, 0.94),
+        rates: (0.90, 1.50),
+        tip: "Push raw speed, density, and stamina slightly above comfort.",
+    },
+    PracticeGoal {
+        label: "Dan Prep (96% · 1.00×)",
+        short: "Dan Prep",
+        target: (0.96, 0.96),
+        rates: (1.00, 1.00),
+        tip: "1.00× accuracy-focused practice aimed at the 96% dan clear threshold.",
+    },
+];
+
+fn active_goal(target: (f64, f64), rates: (f64, f64)) -> Option<&'static PracticeGoal> {
+    PRACTICE_GOALS.iter().find(|g| {
+        (g.target.0 - target.0).abs() < 1e-3
+            && (g.target.1 - target.1).abs() < 1e-3
+            && (g.rates.0 - rates.0).abs() < 1e-3
+            && (g.rates.1 - rates.1).abs() < 1e-3
+    })
+}
+
+impl App {
+    fn apply_practice_goal(&mut self, mode: &str, goal: &PracticeGoal) {
+        let target_mode = if mode == "pp" {
+            self.s.mode = "nps".into();
+            self.set_stats(false);
+            "nps"
+        } else {
+            mode
+        };
+        self.s.targets.insert(target_mode.to_string(), normalize_target(goal.target));
+        self.s.rates.insert(target_mode.to_string(), normalize_rates(goal.rates));
+        self.sync_rec();
+    }
 
     fn acc_target(&mut self, ui: &mut Ui, mode: &str) {
         let mut v = self.s.targets[mode];
         if acc_slider(ui, "Accuracy target", &mut v, (DEFAULT_TARGET, DEFAULT_TARGET), "Maps and rates are chosen so the predicted accuracy lands near this. A range: each map gets its own accuracy inside it. A keymode or skill can have its own: the box at the end of its share row.") {
             self.s.targets.insert(mode.to_string(), normalize_target(v));
             self.sync_rec();
+        }
+        let cur_target = self.s.targets[mode];
+        let cur_rates = self.s.rates[mode];
+        let mut picked_goal: Option<&'static PracticeGoal> = None;
+        row(ui, "Practice goal", Some("Quick presets that configure accuracy target and rate range for common learning goals."), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = theme::px(4.);
+                ui.spacing_mut().item_spacing.y = theme::px(3.);
+                for g in PRACTICE_GOALS {
+                    let selected = active_goal(cur_target, cur_rates).is_some_and(|a| a.short == g.short);
+                    if ui.add(theme::Btn::new(g.short).selected(selected)).on_hover_text(g.tip).clicked() {
+                        picked_goal = Some(g);
+                    }
+                }
+            });
+        });
+        if let Some(g) = picked_goal {
+            self.apply_practice_goal(mode, g);
         }
     }
 
@@ -1227,6 +1308,31 @@ impl App {
                     }
                 });
             });
+        let cur_mode = self.mode();
+        let goal_mode = if cur_mode == "skills" { "skills" } else { "nps" };
+        let cur_goal = active_goal(self.s.targets[goal_mode], self.s.rates[goal_mode]);
+        let goal_lbl = match cur_goal {
+            Some(g) if cur_mode != "pp" => format!("Goal: {}", g.short),
+            _ => "Goal".to_string(),
+        };
+        let mut chosen_goal: Option<&'static PracticeGoal> = None;
+        MenuButton::new(goal_lbl)
+            .config(MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClick))
+            .ui(ui, |ui| {
+                ui.set_min_width(theme::px(200.));
+                theme::dim_small(ui, "Practice goal presets");
+                ui.separator();
+                for g in PRACTICE_GOALS {
+                    let selected = cur_goal.is_some_and(|a| a.short == g.short) && cur_mode != "pp";
+                    if ui.selectable_label(selected, g.label).on_hover_text(g.tip).clicked() {
+                        chosen_goal = Some(g);
+                        ui.close();
+                    }
+                }
+            });
+        if let Some(g) = chosen_goal {
+            self.apply_practice_goal(cur_mode, g);
+        }
         if let Some((i, mut text)) = self.open.rename.take() {
             let mut keep = true;
             egui::Window::new("Rename playlist").collapsible(false).resizable(false).show(ui.ctx(), |ui| {
