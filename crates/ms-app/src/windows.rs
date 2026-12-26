@@ -106,7 +106,22 @@ impl WebView {
     }
 
     fn alive(&mut self) -> bool {
-        self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+        match self.child.as_mut().map(Child::try_wait) {
+            Some(Ok(None)) => true,
+            Some(Ok(Some(_))) | Some(Err(_)) => {
+                self.child = None;
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn reap(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            if matches!(child.try_wait(), Ok(None)) {
+                self.child = Some(child);
+            }
+        }
     }
 }
 
@@ -263,6 +278,7 @@ impl App {
         let mut c = Command::new(exe);
         c.args(["--webmaps", "crawl", "--keys", &list, "--pp-floor", &format!("{floor:.2}")]);
         c.stdin(Stdio::null()).stderr(log.try_clone().map_or(Stdio::null(), Stdio::from)).stdout(log);
+        self.web.reap();
         self.web.child = c.spawn().ok();
         self.web.pp = true;
         self.web.pp_due = Some(Instant::now() + Duration::from_secs(86400));
@@ -270,6 +286,7 @@ impl App {
     }
 
     pub fn web_tick(&mut self, ctx: &egui::Context) {
+        self.web.reap();
         self.pp_auto_tick();
         if self.web.ready.is_none() && !self.web.polling {
             self.web_poll(); // a paused download shows on the button after a restart
@@ -291,6 +308,7 @@ impl App {
         let mut c = Command::new(exe);
         c.args(["--webmaps", command, "--wants", &serde_json::to_string(wants).unwrap_or_default()]);
         c.stdin(Stdio::null()).stderr(log.try_clone().map_or(Stdio::null(), Stdio::from)).stdout(log);
+        self.web.reap();
         self.web.child = c.spawn().ok();
         self.web.pp = false;
         self.web_poll();

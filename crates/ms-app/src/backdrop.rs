@@ -6,6 +6,7 @@ use ms_data::paths;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime};
 
 const FADE: f64 = 0.3; // seconds a new image takes to come in
@@ -100,7 +101,8 @@ impl StableIndex {
         let db = root.join("osu!.db");
         let stamp = std::fs::metadata(&db).ok().and_then(|m| m.modified().ok());
         let stale = self.read.is_none_or(|(at, when)| at != stamp && when.elapsed().as_secs() >= 60);
-        if !self.by_md5.contains_key(md5) && stale {
+        let key = md5.to_ascii_lowercase();
+        if !self.by_md5.contains_key(&key) && stale {
             if let Ok(bytes) = std::fs::read(&db) {
                 if let Ok((_, charts)) = ms_data::stable::library(&bytes) {
                     self.by_md5 = charts
@@ -111,10 +113,17 @@ impl StableIndex {
             }
             self.read = Some((stamp, Instant::now()));
         }
-        let (folder, file) = self.by_md5.get(&md5.to_ascii_lowercase())?;
+        let (folder, file) = self.by_md5.get(&key)?;
         let path = root.join("Songs").join(folder).join(file);
         if path.is_file() { Some(path) } else { Some(paths::long_path(&path)).filter(|p| p.is_file()) }
     }
+}
+
+/// Shared lazer/stable beatmap background indices so `Backdrop` and `CardBgs` do not duplicate
+/// full `client.realm` and `osu!.db` maps in RAM.
+fn shared_indices() -> &'static Mutex<(Index, StableIndex)> {
+    static INDICES: OnceLock<Mutex<(Index, StableIndex)>> = OnceLock::new();
+    INDICES.get_or_init(|| Mutex::new((Index::default(), StableIndex::default())))
 }
 
 /// Fallback for maps where `[Events]` omitted or altered the background line (e.g. rate-changed
@@ -212,33 +221,34 @@ impl CardBgs {
         std::thread::Builder::new()
             .name("card-bgs".into())
             .spawn(move || {
-                let mut realm = Index::default();
-                let mut stable = StableIndex::default();
                 while let Ok(req) = rx.recv() {
-                    let found = req
-                        .path
-                        .as_deref()
-                        .and_then(|p| {
-                            find(p, &mut realm).or_else(|| {
-                                // Resolve content-addressed stable blob paths (`stable/files/a/ab/<sha256>`) via osu!.db or Songs.
-                                let data = std::fs::read(p).or_else(|_| std::fs::read(paths::long_path(p))).ok()?;
-                                let md5 = format!("{:x}", md5::compute(&data));
-                                if let Some(real_osu) = stable.chart_path(&md5) {
-                                    if let Some(bg) = find(&real_osu, &mut realm) {
-                                        return Some(bg);
+                    let found = {
+                        let mut guard = shared_indices().lock().unwrap_or_else(|e| e.into_inner());
+                        let (realm, stable) = &mut *guard;
+                        req.path
+                            .as_deref()
+                            .and_then(|p| {
+                                find(p, realm).or_else(|| {
+                                    // Resolve content-addressed stable blob paths (`stable/files/a/ab/<sha256>`) via osu!.db or Songs.
+                                    let data = std::fs::read(p).or_else(|_| std::fs::read(paths::long_path(p))).ok()?;
+                                    let md5 = format!("{:x}", md5::compute(&data));
+                                    if let Some(real_osu) = stable.chart_path(&md5) {
+                                        if let Some(bg) = find(&real_osu, realm) {
+                                            return Some(bg);
+                                        }
                                     }
-                                }
-                                let text = String::from_utf8_lossy(&data);
-                                let set_id = beatmap_set_id(&text);
-                                let bg = named(&text);
-                                if set_id.is_some() || bg.is_some() {
-                                    return find_in_stable_songs(set_id, bg.as_deref());
-                                }
-                                None
+                                    let text = String::from_utf8_lossy(&data);
+                                    let set_id = beatmap_set_id(&text);
+                                    let bg = named(&text);
+                                    if set_id.is_some() || bg.is_some() {
+                                        return find_in_stable_songs(set_id, bg.as_deref());
+                                    }
+                                    None
+                                })
                             })
-                        })
-                        .or_else(|| find_pick(req.sha.as_deref(), req.md5.as_deref(), &mut realm, &mut stable))
-                        .or_else(|| req.set_id.and_then(|id| find_in_stable_songs(Some(id), None)));
+                            .or_else(|| find_pick(req.sha.as_deref(), req.md5.as_deref(), realm, stable))
+                            .or_else(|| req.set_id.and_then(|id| find_in_stable_songs(Some(id), None)))
+                    };
                     let img = found
                         .and_then(|p| std::fs::read(&p).or_else(|_| std::fs::read(paths::long_path(&p))).ok())
                         .and_then(|d| decode_card(&d));
@@ -293,6 +303,9 @@ impl CardBgs {
     pub fn arrived(&mut self, ctx: &egui::Context, key: String, img: Option<ColorImage>) {
         let tex = img.map(|ci| ctx.load_texture(format!("card-bg-{key}"), ci, TextureOptions::LINEAR));
         self.textures.insert(key.clone(), tex);
+        if let Some(pos) = self.order.iter().position(|k| k == &key) {
+            self.order.remove(pos);
+        }
         self.order.push_back(key);
         while self.order.len() > 128 {
             if let Some(old) = self.order.pop_front() {
@@ -390,37 +403,40 @@ impl Backdrop {
     pub fn new(mail: Mail) -> Self {
         let (tx, rx) = channel::<(PathBuf, Option<String>)>();
         std::thread::Builder::new().name("backdrop".into()).spawn(move || {
-            let mut index = Index::default();
-            let mut stable = StableIndex::default();
             while let Ok(mut req) = rx.recv() {
                 while let Ok(newer) = rx.try_recv() {
                     req = newer;
                 }
                 let (chart, md5) = req;
                 let sha = chart.file_name().and_then(|s| s.to_str()).filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
-                // 1) Try beside the chart directly (stable Songs path) or lazer client.realm
-                let mut found = find(&chart, &mut index);
-                // 2) For OsuLens's content-addressed stable blob store, resolve the real Songs folder via osu!.db + md5
-                if found.is_none() {
-                    if let Some(m) = md5.as_deref() {
-                        if let Some(real_osu) = stable.chart_path(m) {
-                            found = find(&real_osu, &mut index);
+                let found = {
+                    let mut guard = shared_indices().lock().unwrap_or_else(|e| e.into_inner());
+                    let (index, stable) = &mut *guard;
+                    // 1) Try beside the chart directly (stable Songs path) or lazer client.realm
+                    let mut found = find(&chart, index);
+                    // 2) For OsuLens's content-addressed stable blob store, resolve the real Songs folder via osu!.db + md5
+                    if found.is_none() {
+                        if let Some(m) = md5.as_deref() {
+                            if let Some(real_osu) = stable.chart_path(m) {
+                                found = find(&real_osu, index);
+                            }
                         }
                     }
-                }
-                // 3) Also try find_pick with (sha, md5)
-                if found.is_none() {
-                    found = find_pick(sha, md5.as_deref(), &mut index, &mut stable);
-                }
-                // 4) Fallback for freshly downloaded web maps not yet flushed into osu!.db
-                if found.is_none() {
-                    let raw = std::fs::read(&chart).or_else(|_| std::fs::read(paths::long_path(&chart))).ok();
-                    if let Some(text) = raw.as_deref().map(String::from_utf8_lossy) {
-                        let set_id = beatmap_set_id(&text);
-                        let bg = named(&text);
-                        found = find_in_stable_songs(set_id, bg.as_deref());
+                    // 3) Also try find_pick with (sha, md5)
+                    if found.is_none() {
+                        found = find_pick(sha, md5.as_deref(), index, stable);
                     }
-                }
+                    // 4) Fallback for freshly downloaded web maps not yet flushed into osu!.db
+                    if found.is_none() {
+                        let raw = std::fs::read(&chart).or_else(|_| std::fs::read(paths::long_path(&chart))).ok();
+                        if let Some(text) = raw.as_deref().map(String::from_utf8_lossy) {
+                            let set_id = beatmap_set_id(&text);
+                            let bg = named(&text);
+                            found = find_in_stable_songs(set_id, bg.as_deref());
+                        }
+                    }
+                    found
+                };
                 let images = found
                     .as_ref()
                     .and_then(|p| std::fs::read(p).or_else(|_| std::fs::read(paths::long_path(p))).ok())

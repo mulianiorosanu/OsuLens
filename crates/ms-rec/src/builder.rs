@@ -701,11 +701,18 @@ impl Builder {
             self.index_size = 256;
             self.catalog_key = catalog_key;
             {
+                let keep_installed: HashSet<&str> = full
+                    .iter()
+                    .filter(|i| r.keys.contains(&i.keys) || r.skills_keys.contains(&i.keys))
+                    .map(|i| i.sha256.as_str())
+                    .collect();
                 let mut store = self.store.write().unwrap();
                 for sha in self.web.drain() {
                     store.drop_chart(&sha);
                     self.loaded.remove(&sha);
                 }
+                store.retain_charts(|sha| self.catalog.contains_key(sha) || keep_installed.contains(&sha));
+                self.loaded.retain(|sha| self.catalog.contains_key(sha) || keep_installed.contains(&sha.as_str()));
             }
             self.swap_web(db, r, &allowed, reaches.as_ref(), web.as_ref())?;
             self.window = window;

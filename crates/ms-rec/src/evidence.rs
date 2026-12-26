@@ -78,6 +78,17 @@ impl FeatureSource {
         format!("{sha}@{rate:.3}|{}", self.calc)
     }
 
+    pub fn clear_cache(&mut self) {
+        self.cache.clear();
+        self.cache.shrink_to_fit();
+    }
+
+    pub fn trim(&mut self, max_entries: usize) {
+        if self.cache.len() > max_entries {
+            self.clear_cache();
+        }
+    }
+
     /// One query per 900 keys: 6.8k single reads took 0.4 s on a cold disk cache, batched 0.05 s.
     pub fn prefetch(&mut self, db: &Db, keys: impl Iterator<Item = String>) -> Result<()> {
         let mut seen = HashSet::new();

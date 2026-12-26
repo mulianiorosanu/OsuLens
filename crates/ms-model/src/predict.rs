@@ -844,6 +844,11 @@ impl FeatStore {
         self.charts.remove(sha);
     }
 
+    pub fn retain_charts(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        self.charts.retain(|sha, _| keep(sha));
+        self.charts.shrink_to_fit();
+    }
+
     pub fn len(&self) -> usize {
         self.charts.len()
     }

@@ -206,6 +206,7 @@ impl Engine {
     pub fn apply(&mut self, db: &Db, r: Refit, observed: Vec<String>) -> Result<()> {
         self.r = r;
         self.variants = None; // ~77k variants: built on the first PP-tab request, not on every refit
+        self.source.clear_cache();
         for key in observed {
             self.observe(db, &key)?;
         }
@@ -250,11 +251,13 @@ impl Engine {
 
     /// Features of a chart-rate: the local table, then the public one when the md5 matches.
     pub fn features(&mut self, db: &Db, sha: Option<&str>, md5: Option<&str>, bid: Option<i64>, rate: f64) -> Result<(Option<Arc<Dict>>, Option<i64>)> {
+        self.source.trim(2048);
         self.source.of(db, sha, md5, bid, Some(rate))
     }
 
     /// FeatureSource._store
     pub fn store(&mut self, db: &Db, sha: &str, features: &[(f64, Dict)]) -> Result<()> {
+        self.source.trim(2048);
         let tx = db.unchecked_transaction()?;
         for (rate, f) in features {
             let key = self.source.key(sha, *rate);
@@ -299,7 +302,9 @@ impl Engine {
                 return Ok(v.clone());
             }
         }
-        let newer = newer_ranked(db, &mut self.source, &self.r.installed, keys, &self.c)?;
+        // Use a short-lived FeatureSource so bulk ranked-map lookups do not linger in Engine::source.cache.
+        let mut temp_source = FeatureSource { public: self.public.clone(), calc: self.source.calc.clone(), cache: HashMap::default() };
+        let newer = newer_ranked(db, &mut temp_source, &self.r.installed, keys, &self.c)?;
         let all = Arc::new(candidates(&self.public, &self.r.installed, keys, &self.c, newer));
         self.variants = Some((keys.to_vec(), all.clone()));
         Ok(all)
