@@ -452,6 +452,44 @@ impl App {
         self.sync_rec();
     }
 
+    /// The player's lowest-rated measured skill on the active keymode: `(keys, skill_key, skill_name, delta_stars)`.
+    pub(crate) fn weakest_skill(&self) -> Option<(i64, String, String, f64)> {
+        let keys = self
+            .analysis()
+            .filter(|a| a.std_report.is_none() && a.keys >= 4)
+            .map(|a| a.keys)
+            .or_else(|| self.s.keys.get(self.mode()).and_then(|v| v.first().copied()))
+            .or(self.s.stats_keys)
+            .or_else(|| self.stats.as_ref().and_then(|s| s.pages.keys().next().copied()))?;
+        let page = self.you(keys)?;
+        let overall = page.groups.get("overall").and_then(|g| g.value)?;
+        let parents = skills::dimensions(keys);
+        let pick_from = |min_maps: usize, allow_extrap: bool| {
+            parents
+                .iter()
+                .filter_map(|p| {
+                    let g = page.groups.get(&p.key)?;
+                    if g.maps < min_maps || (!allow_extrap && g.extrapolated) {
+                        return None;
+                    }
+                    let v = g.value?;
+                    Some((p.key.clone(), p.name.clone(), v))
+                })
+                .min_by(|a, b| a.2.total_cmp(&b.2))
+        };
+        let (key, name, val) = pick_from(10, false).or_else(|| pick_from(3, true))?;
+        let delta = ms_rec::shown::stars(keys, val) - ms_rec::shown::stars(keys, overall);
+        Some((keys, key, name, delta))
+    }
+
+    pub(crate) fn open_bottleneck_playlist(&mut self, keys: i64, skill_key: &str, skill_name: &str) {
+        self.s.open_skillset_playlist(&format!("{keys}K Fix {skill_name}"), &[skill_key], keys);
+        self.set_stats(false);
+        self.views.get_mut("skills").expect("a tab").settings = false;
+        self.clear_custom(format!("Loading {keys}K {skill_name} bottleneck practice…"));
+        self.sync_rec();
+    }
+
     fn acc_target(&mut self, ui: &mut Ui, mode: &str) {
         let mut v = self.s.targets[mode];
         if acc_slider(ui, "Accuracy target", &mut v, (DEFAULT_TARGET, DEFAULT_TARGET), "Maps and rates are chosen so the predicted accuracy lands near this. A range: each map gets its own accuracy inside it. A keymode or skill can have its own: the box at the end of its share row.") {
@@ -1316,10 +1354,25 @@ impl App {
             _ => "Goal".to_string(),
         };
         let mut chosen_goal: Option<&'static PracticeGoal> = None;
+        let mut train_weakest: Option<(i64, String, String)> = None;
+        let weakest = self.weakest_skill();
         MenuButton::new(goal_lbl)
             .config(MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClick))
             .ui(ui, |ui| {
-                ui.set_min_width(theme::px(200.));
+                ui.set_min_width(theme::px(220.));
+                if let Some((wk_keys, ref wk_key, ref wk_name, delta)) = weakest {
+                    theme::dim_small(ui, "Weakest skill");
+                    let btn_txt = format!("Train {wk_keys}K {wk_name} ({delta:+.1}★)");
+                    if ui
+                        .button(btn_txt)
+                        .on_hover_text("Open a focused practice playlist targeting your lowest-rated measured skill on this keymode.")
+                        .clicked()
+                    {
+                        train_weakest = Some((wk_keys, wk_key.clone(), wk_name.clone()));
+                        ui.close();
+                    }
+                    ui.separator();
+                }
                 theme::dim_small(ui, "Practice goal presets");
                 ui.separator();
                 for g in PRACTICE_GOALS {
@@ -1330,6 +1383,9 @@ impl App {
                     }
                 }
             });
+        if let Some((wk_keys, wk_key, wk_name)) = train_weakest {
+            self.open_bottleneck_playlist(wk_keys, &wk_key, &wk_name);
+        }
         if let Some(g) = chosen_goal {
             self.apply_practice_goal(cur_mode, g);
         }
