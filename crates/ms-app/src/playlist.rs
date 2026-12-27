@@ -479,7 +479,7 @@ impl App {
         };
         let (key, name, val) = pick_from(10, false).or_else(|| pick_from(3, true))?;
         let delta = ms_rec::shown::stars(keys, val) - ms_rec::shown::stars(keys, overall);
-        Some((keys, key, name, delta))
+        Some((keys, key, name.to_string(), delta))
     }
 
     pub(crate) fn open_bottleneck_playlist(&mut self, keys: i64, skill_key: &str, skill_name: &str) {
@@ -510,6 +510,7 @@ impl App {
                     }
                 }
             });
+            false
         });
         if let Some(g) = picked_goal {
             self.apply_practice_goal(mode, g);

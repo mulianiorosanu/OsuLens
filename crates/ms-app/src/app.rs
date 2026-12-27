@@ -602,7 +602,7 @@ impl App {
                 if !extra_line.is_empty() {
                     lines.push(extra_line);
                 }
-                if let Some(coach) = crate::timing_stats::post_play_tip(v.acc, v.rate, v.stats, self.last_timing.as_ref()) {
+                if let Some(coach) = crate::timing_stats::post_play_tip(v.acc, v.rate.unwrap_or(1.0), v.stats, self.last_timing.as_ref()) {
                     lines.push(vec![fmt::small(coach)]);
                 }
                 if let Some((nps, at_ms)) = self.analysis().and_then(|a| a.peak_nps) {

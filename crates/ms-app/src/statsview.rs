@@ -594,7 +594,7 @@ impl App {
                                 ui.horizontal(|ui| {
                                     let mark_col = if ready { Color32::from_rgb(0x4a, 0xde, 0x80) } else { Color32::from_rgb(0xf6, 0xc4, 0x53) };
                                     ui.label(RichText::new(if ready { "✓" } else { "•" }).color(mark_col).strong().size(theme::small()));
-                                    ui.label(RichText::new(&p.name).color(TEXT).size(theme::small()));
+                                    ui.label(RichText::new(p.name).color(TEXT).size(theme::small()));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if !ready {
                                             if ui
@@ -602,7 +602,7 @@ impl App {
                                                 .on_hover_text(format!("Open a focused {keys}K {} practice playlist", p.name))
                                                 .clicked()
                                             {
-                                                to_practice = Some((p.key.clone(), p.name.clone()));
+                                                to_practice = Some((p.key.clone(), p.name.to_string()));
                                             }
                                             let gap = (st(keys, target_rating) - st(keys, v)).max(0.05);
                                             theme::dim_small(ui, format!("-{gap:.1}★"));
