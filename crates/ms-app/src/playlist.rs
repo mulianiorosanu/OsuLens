@@ -1258,6 +1258,32 @@ impl App {
             self.views.get_mut("skills").expect("a tab").settings = true; // a new one starts at its settings
             self.sync_rec();
         }
+        if let Some((i, mut text)) = self.open.rename.take() {
+            let mut keep = true;
+            egui::Window::new("Rename playlist").collapsible(false).resizable(false).show(ui.ctx(), |ui| {
+                let label = ui.label("Name");
+                let edit = ui.text_edit_singleline(&mut text).labelled_by(label.id);
+                edit.request_focus();
+                ui.horizontal(|ui| {
+                    if theme::button(ui, "OK").clicked() || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                        if let Some(p) = self.s.playlists.get_mut(i).filter(|_| !text.trim().is_empty()) {
+                            p.0 = text.trim().to_string();
+                            self.request_save();
+                        }
+                        keep = false;
+                    }
+                    if theme::button(ui, "Cancel").clicked() {
+                        keep = false;
+                    }
+                });
+            });
+            if keep {
+                self.open.rename = Some((i, text));
+            }
+        }
+    }
+
+    fn tab_menus(&mut self, ui: &mut Ui) {
         let mut chosen_preset: Option<&'static ms_dan::SkillsetPreset> = None;
         let menu_max_h = (ui.ctx().content_rect().height() - theme::px(48.)).max(theme::px(120.));
         MenuButton::new("Dan Skillsets")
@@ -1389,29 +1415,6 @@ impl App {
         }
         if let Some(g) = chosen_goal {
             self.apply_practice_goal(cur_mode, g);
-        }
-        if let Some((i, mut text)) = self.open.rename.take() {
-            let mut keep = true;
-            egui::Window::new("Rename playlist").collapsible(false).resizable(false).show(ui.ctx(), |ui| {
-                let label = ui.label("Name");
-                let edit = ui.text_edit_singleline(&mut text).labelled_by(label.id);
-                edit.request_focus();
-                ui.horizontal(|ui| {
-                    if theme::button(ui, "OK").clicked() || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
-                        if let Some(p) = self.s.playlists.get_mut(i).filter(|_| !text.trim().is_empty()) {
-                            p.0 = text.trim().to_string();
-                            self.request_save();
-                        }
-                        keep = false;
-                    }
-                    if theme::button(ui, "Cancel").clicked() {
-                        keep = false;
-                    }
-                });
-            });
-            if keep {
-                self.open.rename = Some((i, text));
-            }
         }
     }
 
@@ -1632,6 +1635,7 @@ impl App {
             ui.horizontal(|ui| self.tab_strip(ui, mode));
         });
         ui.style_mut().always_scroll_the_only_direction = false;
+        ui.horizontal_wrapped(|ui| self.tab_menus(ui));
         ui.add_space(theme::px(4.));
         // The one status line and bar for the whole window, at the bottom (user 2026-10-30: "Analysing" three times).
         let counted = self.bg_progress(false);
