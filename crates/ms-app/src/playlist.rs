@@ -1586,7 +1586,10 @@ impl App {
         }
         // The selected map lives in the main window only (user 2026-11-02: "too much repeating information").
         if self.views[mode].target.is_none() {
-            theme::card(ui, |ui| theme::dim(ui, "Press Next for a map: its title is copied to your clipboard, paste it into osu!'s song search (Ctrl+V)."));
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                theme::dim(ui, "Press Next for a map: its title is copied to your clipboard, paste it into osu!'s song search (Ctrl+V).");
+            });
         }
         if self.session_plays > 0 {
             let mins = self.session_started.elapsed().as_secs() / 60;
