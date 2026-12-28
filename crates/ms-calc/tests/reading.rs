@@ -119,12 +119,14 @@ fn scroll_weights_select_only_calibrated_keymode() {
     for (keys, weights) in [(4usize, [2., 3., 4., 5.]), (7, [1., 2., 3., 4.]), (10, [1., 2., 3., 4.])] {
         let mut c = rice((0..200).map(|i| (1000. + i as f64 * 80., (i % keys) as u8)), keys, 5.);
         c.sv = vec![(0., 1.), (3000., 0.25), (3400., 2.5), (3500., 1.)];
-        let vectors = geometry(&c, 1.).vectors;
-        assert!(vectors.iter().any(|v| v.iter().any(|x| *x != 0.)));
-        for (s, v) in reading(&c, 1., &prm).unwrap().0.iter().zip(&vectors) {
-            let k = &prm.k; // the weights × SV_READ, stutter × SV_STUTTER too
-            let scaled = [weights[0], weights[1], weights[2], weights[3] * k.SV_STUTTER].map(|w| w * k.SV_READ);
-            let want: f64 = v.iter().zip(&scaled).map(|(a, b)| a * b).sum();
+        let g = geometry(&c, 1.);
+        assert!(g.vectors.iter().any(|v| v.iter().any(|x| *x != 0.)));
+        for ((s, v), kind) in reading(&c, 1., &prm).unwrap().0.iter().zip(&g.vectors).zip(&g.kinds) {
+            let k = &prm.k; // weights × SV_READ, preview × SV_PREVIEW, accel × SV_ACCEL, stutter × SV_STUTTER, then ^SV_Q
+            let accel = if kind[2] != 0.0 { k.SV_ACCEL } else { 1.0 };
+            let scaled = [weights[0] * k.SV_PREVIEW, weights[1], weights[2] * accel, weights[3] * k.SV_STUTTER].map(|w| w * k.SV_READ);
+            let total: f64 = v.iter().zip(&scaled).map(|(a, b)| a * b).sum();
+            let want = if k.SV_Q == 1.0 || total <= 0.0 { total } else { total.powf(k.SV_Q) };
             assert!((s - want).abs() <= 1e-12 * want.abs().max(1e-300));
         }
     }
