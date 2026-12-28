@@ -824,8 +824,12 @@ mod tests {
         prepare(rows, s, ledger, refs, o, 7)
     }
 
+    fn floor01() -> PpSettings {
+        PpSettings { min_gain: 0.01, ..PpSettings::default() }
+    }
+
     fn plain(rows: &[Pick], s: &Session) -> (Vec<Pick>, bool) {
-        prep(rows, s, &Ledger::default(), &HashMap::default(), &PpSettings::default())
+        prep(rows, s, &Ledger::default(), &HashMap::default(), &floor01())
     }
 
     fn bids(rows: &[Pick]) -> Vec<i64> {
@@ -880,7 +884,7 @@ mod tests {
         let easy = Pick { pp_mid: Some(420.), best: Some(390.), skill: Some("delay".into()), pred: Prediction { sdm: 0.2, acc_mid: 0.981, ..Prediction::default() }, ..cand(100, 0.7) };
         let hard = Pick { pp_mid: Some(900.), best: Some(760.), skill: Some("delay".into()), pred: Prediction { sdm: 0.2, acc_mid: 0.923, ..Prediction::default() }, ..cand(101, 18.) };
         let rows = [easy, hard];
-        let run = |s: &Session| prep(&rows, s, &Ledger::default(), &refs, &PpSettings::default()).0;
+        let run = |s: &Session| prep(&rows, s, &Ledger::default(), &refs, &floor01()).0;
         assert_eq!(bids(&run(&session(Vec::new(), 1000.))), [100]);
         let ratio = |r: &[Pick]| r.iter().find(|c| c.bid == Some(101)).unwrap().weight / r.iter().find(|c| c.bid == Some(100)).unwrap().weight;
         let (poor, strong) = (run(&played(&[-1., -0.8, -1.2, -0.6], 7)), run(&played(&[0.9, 1., 1.2, 1.1], 7)));
@@ -932,7 +936,7 @@ mod tests {
     #[test]
     fn a_positive_gain_below_the_top_100_is_not_discarded() {
         let candidate = Pick { pp_mid: Some(300.), pp_hi: Some(350.), best_rank: 101, ..cand(101, 0.2) };
-        let (kept, _) = prep(&[candidate], &warm(), &full_ledger(), &HashMap::default(), &PpSettings::default());
+        let (kept, _) = prep(&[candidate], &warm(), &full_ledger(), &HashMap::default(), &floor01());
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].gain, Some(0.2));
     }
@@ -943,7 +947,7 @@ mod tests {
         let rows = [small.clone(), Pick { p_up: Some(0.15), ..cand(2, 3.) }, Pick { pp_mid: Some(520.), pp_hi: Some(560.), best_rank: 40, ..cand(3, 1.) }];
         let (ledger, s) = (full_ledger(), warm());
         let run = |o: PpSettings| bids(&prep(&rows, &s, &ledger, &HashMap::default(), &o).0);
-        let d = PpSettings::default;
+        let d = floor01;
         assert_eq!(run(d()), [1, 2, 3]);
         assert_eq!(run(PpSettings { min_gain: 0.5, ..d() }), [2, 3]);
         assert_eq!(run(PpSettings { min_chance: 0.3, ..d() }), [1, 3]);
