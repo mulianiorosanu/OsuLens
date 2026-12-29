@@ -414,6 +414,26 @@ fn pp_tooltip(snap: &LivePpSnapshot) -> String {
     lines.join("\n")
 }
 
+/// Format active selected mods (e.g. `HDDT`, `HDHR`, or `NM` when no mods are active).
+pub fn active_mods_label(mods: Option<&[serde_json::Value]>, fallback: &str) -> String {
+    let from_obs: String = mods
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.get("acronym").or(Some(m)).and_then(serde_json::Value::as_str))
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !from_obs.is_empty() {
+        return from_obs;
+    }
+    let clean: String = fallback
+        .split(|c| c == '+' || c == ',' || c == ' ')
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !clean.is_empty() { clean } else { "NM".to_string() }
+}
+
 /// Split a floating-point value formatted to 2 decimals into `(integer_part, ".dd")`.
 fn split_two_decimals(v: f64) -> (String, String) {
     let full = format!("{v:.2}");
@@ -640,9 +660,22 @@ impl App {
                 .on_hover_text(&tip);
             } else if a.std_report.is_some() || a.keys != 4 {
                 let sr = active_pp.map(|s| s.stars).or(a.osu_stars).unwrap_or(a.overall);
-                let eyebrow = if a.std_report.is_some() { "OSU!STD SR".to_string() } else { format!("{}K SR", a.keys) };
+                let (eyebrow, eyebrow_col) = if a.std_report.is_some() {
+                    let m = active_mods_label(self.obs.mods.as_deref(), &a.mods);
+                    let col = if m == "NM" { DIM } else { ACCENT };
+                    (m, col)
+                } else {
+                    (format!("{}K SR", a.keys), DIM)
+                };
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::left_to_right(Align::Center), |ui| {
-                    ui.label(RichText::new(eyebrow).size(theme::small() * 0.88).color(DIM));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&eyebrow)
+                                .font(FontId::new(theme::small() * 0.90, FontFamily::Name("bold".into())))
+                                .color(eyebrow_col),
+                        )
+                        .truncate(),
+                    );
                 });
                 let (int_part, frac_part) = split_two_decimals(sr);
                 let cols = sr_colours(sr);

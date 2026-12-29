@@ -1405,4 +1405,9 @@ fn std_star_rating_colours_scale_with_difficulty() {
     assert_ne!(hard, insane);
     assert_ne!(insane, expert);
     assert!(extreme.len() >= 4, "9★+ uses multi-stop prismatic gradient: {extreme:?}");
+    assert_eq!(crate::miniview::active_mods_label(None, ""), "NM");
+    assert_eq!(
+        crate::miniview::active_mods_label(Some(&[json!({"acronym": "HD"}), json!({"acronym": "DT"})]), ""),
+        "HDDT"
+    );
 }
