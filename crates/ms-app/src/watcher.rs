@@ -42,6 +42,9 @@ pub struct LivePlay {
     pub misses: u32,
     pub max_combo: u32,
     pub time_ms: f64,
+    pub ur: Option<f64>,      // converted Unstable Rate (sd * 10 / rate)
+    pub raw_ur: Option<f64>,  // unconverted Unstable Rate (sd * 10)
+    pub mean_ms: Option<f64>, // rate-adjusted mean hit offset in ms
     pub result_mods: Option<Vec<Value>>,
     pub result_rate: Option<f64>,
 }
@@ -283,27 +286,46 @@ impl Tracker {
             return Obs { source: Some("game"), note: "unexpected tosu payload".into(), ..Obs::default() };
         };
         self.track(&state.to_lowercase(), d, path.as_ref());
-        let parse_hits = |h: &Value, max_combo: u32, in_play: bool, time_ms: f64| LivePlay {
-            in_play,
-            geki: h["geki"].as_u64().unwrap_or(0) as u32,
-            n300: h["300"].as_u64().unwrap_or(0) as u32,
-            katu: h["katu"].as_u64().unwrap_or(0) as u32,
-            n100: h["100"].as_u64().unwrap_or(0) as u32,
-            n50: h["50"].as_u64().unwrap_or(0) as u32,
-            misses: h["0"].as_u64().unwrap_or(0) as u32,
-            max_combo,
-            time_ms,
-            result_mods: None,
-            result_rate: None,
+        let parse_timing = |errs: Option<&Value>, rate: Option<f64>| -> (Option<f64>, Option<f64>, Option<f64>) {
+            let Some(arr) = errs.and_then(Value::as_array) else {
+                return (None, None, None);
+            };
+            let vals: Vec<f64> = arr.iter().filter_map(Value::as_f64).collect();
+            let Some(ts) = crate::timing_stats::TimingStats::from_errors(&vals) else {
+                return (None, None, None);
+            };
+            let eff_rate = rate.filter(|r| r.is_finite() && *r > 0.05).unwrap_or(1.0);
+            (Some(ts.ur / eff_rate), Some(ts.ur), Some(ts.mean_ms / eff_rate))
+        };
+        let parse_hits = |h: &Value, max_combo: u32, in_play: bool, time_ms: f64, errs: Option<&Value>, rate: Option<f64>| {
+            let (ur, raw_ur, mean_ms) = parse_timing(errs, rate);
+            LivePlay {
+                in_play,
+                geki: h["geki"].as_u64().unwrap_or(0) as u32,
+                n300: h["300"].as_u64().unwrap_or(0) as u32,
+                katu: h["katu"].as_u64().unwrap_or(0) as u32,
+                n100: h["100"].as_u64().unwrap_or(0) as u32,
+                n50: h["50"].as_u64().unwrap_or(0) as u32,
+                misses: h["0"].as_u64().unwrap_or(0) as u32,
+                max_combo,
+                time_ms,
+                ur,
+                raw_ur,
+                mean_ms,
+                result_mods: None,
+                result_rate: None,
+            }
         };
         if state == "resultScreen" {
             self.note_score(d, path.as_ref());
             let rs = &d["resultsScreen"];
-            let mut lp = parse_hits(&rs["hits"], rs["maxCombo"].as_u64().unwrap_or(0) as u32, false, f64::INFINITY);
+            let rm = &rs["mods"];
+            let res_rate = rate_from_mods(rm).0;
+            let res_errs = rs.get("hitErrors").or_else(|| rs["hits"].get("hitErrors"));
+            let mut lp = parse_hits(&rs["hits"], rs["maxCombo"].as_u64().unwrap_or(0) as u32, false, f64::INFINITY, res_errs, res_rate);
             if lp.total_hits() > 0 {
-                let rm = &rs["mods"];
                 lp.result_mods = rm.get("array").or(Some(rm)).and_then(Value::as_array).cloned();
-                lp.result_rate = rate_from_mods(rm).0;
+                lp.result_rate = res_rate;
                 self.live_play = Some(lp);
             }
             if let Some(last) = self.last.as_ref().filter(|o| o.source == Some("game")) {
@@ -315,11 +337,14 @@ impl Tracker {
         if state.eq_ignore_ascii_case("play") {
             let live_ms = d["beatmap"]["time"]["live"].as_f64();
             self.live = live_ms;
+            let play_errs = d["play"].get("hitErrors").or_else(|| d["play"]["hits"].get("hitErrors"));
             self.live_play = Some(parse_hits(
                 &d["play"]["hits"],
                 d["play"]["maxCombo"].as_u64().unwrap_or(0) as u32,
                 true,
                 live_ms.unwrap_or(0.),
+                play_errs,
+                rate,
             ));
         } else if state != "resultScreen" {
             self.live_play = None;
@@ -622,6 +647,8 @@ mod tests {
         let mut f = state("play", 2500., &c);
         f["play"]["hits"] = json!({"geki": 42, "300": 8, "katu": 2, "100": 1, "50": 0, "0": 1});
         f["play"]["maxCombo"] = json!(50);
+        f["play"]["mods"] = json!({"array": [{"acronym": "DT"}], "rate": 1.5});
+        f["play"]["hitErrors"] = json!([-15.0, -7.5, 0.0, 7.5, 15.0]);
         let o = t.frame(&f);
         t.observed(o, true);
         let o2 = t.frame(&state("selectPlay", 0., &c));
@@ -633,6 +660,10 @@ mod tests {
         assert_eq!(lives.len(), 2);
         let play = lives[0].as_ref().expect("live play during gameplay");
         assert!(play.in_play && play.geki == 42 && play.n300 == 8 && play.misses == 1 && play.max_combo == 50);
+        let raw_ur = play.raw_ur.expect("raw UR from hitErrors");
+        let cv_ur = play.ur.expect("converted UR from hitErrors");
+        assert!((raw_ur / 1.5 - cv_ur).abs() < 1e-6, "DT 1.5x converts UR: raw={raw_ur} cv={cv_ur}");
+        assert!(play.mean_ms.is_some_and(|m| m.abs() < 1e-6));
         assert!(lives[1].is_none(), "cleared upon leaving gameplay");
     }
 }

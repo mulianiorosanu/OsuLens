@@ -1283,8 +1283,22 @@ fn mini_window_shows_msd_length_reform_isor_title_diff_ln_and_live_pp() {
     h.get_by_label("LN 8th Dan");
     h.get_by_label("512 pp");
 
-    // Transition into live gameplay: live PP & LIVE indicator appear
-    let lp = crate::watcher::LivePlay { in_play: true, geki: 400, n300: 80, katu: 15, n100: 5, n50: 0, misses: 2, max_combo: 250, time_ms: 61_000.0, ..Default::default() };
+    // Transition into live gameplay: live PP, LIVE indicator, judgements, UR & MA ratio appear
+    let lp = crate::watcher::LivePlay {
+        in_play: true,
+        geki: 400,
+        n300: 80,
+        katu: 15,
+        n100: 5,
+        n50: 0,
+        misses: 2,
+        max_combo: 250,
+        time_ms: 61_000.0,
+        ur: Some(74.2),
+        raw_ur: Some(74.2),
+        mean_ms: Some(-2.4),
+        ..Default::default()
+    };
     h.state_mut().live = Some(61_000.0);
     h.state_mut().live_pp = Some(crate::live_pp::LivePpSnapshot {
         path: path.clone(),
@@ -1307,10 +1321,27 @@ fn mini_window_shows_msd_length_reform_isor_title_diff_ln_and_live_pp() {
     h.get_by_label("384 pp");
     h.get_by_label("97.82%");
     h.get_by_label("→ 465pp · 2x");
+    h.get_by_label("400 / 80 / 15 / 5 / 0 / 2");
+    h.get_by_label("UR 74.2");
+    h.get_by_label("MA 5.0:1");
     h.get_by_label("1:00 / 2:00");
 
-    // Transition onto the results screen: PLAY badge, final PP, AND estimated play dan appear
-    let res_lp = crate::watcher::LivePlay { in_play: false, geki: 820, n300: 150, katu: 20, n100: 8, n50: 0, misses: 2, max_combo: 600, time_ms: f64::INFINITY, ..Default::default() };
+    // Transition onto the results screen: PLAY badge, final PP, estimated play dan, judgements, UR & ratio appear
+    let res_lp = crate::watcher::LivePlay {
+        in_play: false,
+        geki: 820,
+        n300: 150,
+        katu: 20,
+        n100: 8,
+        n50: 0,
+        misses: 2,
+        max_combo: 600,
+        time_ms: f64::INFINITY,
+        ur: Some(68.5),
+        raw_ur: Some(68.5),
+        mean_ms: Some(1.1),
+        ..Default::default()
+    };
     h.state_mut().live = None;
     h.state_mut().live_pp = Some(crate::live_pp::LivePpSnapshot {
         path,
@@ -1332,6 +1363,9 @@ fn mini_window_shows_msd_length_reform_isor_title_diff_ln_and_live_pp() {
     h.get_by_label("PLAY");
     h.get_by_label("462 pp");
     h.get_by_label("98.40%");
+    h.get_by_label("820 / 150 / 20 / 8 / 0 / 2");
+    h.get_by_label("UR 68.5");
+    h.get_by_label("MA 5.5:1");
     let (expected_play_dan, _, _) = ms_dan::reform_for_acc(11.65, 0.9840);
     h.get_by_label(&format!("≈ {expected_play_dan}"));
 }
@@ -1533,4 +1567,135 @@ fn mini_window_pending_height_matches_loaded_height() {
         (h_pending - h_loaded).abs() <= 2.0,
         "pending height ({h_pending}) should match loaded height ({h_loaded})"
     );
+}
+
+#[test]
+fn mini_window_live_telemetry_formats_and_fits_without_clipping() {
+    // Ratio & UR formatting helpers
+    assert_eq!(crate::miniview::format_ma_ratio(0, 0), "—");
+    assert_eq!(crate::miniview::format_ma_ratio(50, 0), "∞");
+    assert_eq!(crate::miniview::format_ma_ratio(400, 80), "5.0:1");
+    assert_eq!(crate::miniview::format_ma_ratio(1200, 10), "120:1");
+    let empty_lp = crate::watcher::LivePlay::default();
+    assert_eq!(crate::miniview::format_live_ur(&empty_lp), "UR —");
+    let timed_lp = crate::watcher::LivePlay { ur: Some(82.44), ..Default::default() };
+    assert_eq!(crate::miniview::format_live_ur(&timed_lp), "UR 82.4");
+
+    // Mania live play must never clip even at compact Mini HUD sizes
+    for (w, ht) in [(260., 130.), (356., 162.), (376., 190.)] {
+        let ctx = egui::Context::default();
+        let mut a = app(prefs(), &ctx);
+        let path = PathBuf::from("live_clip.osu");
+        a.obs.path = Some(path.clone());
+        a.live = Some(61_000.0);
+        a.shown = Some(Selected {
+            path: path.clone(),
+            rate: 1.0,
+            mods: String::new(),
+            result: Ok(mock_analysis_4k(path.clone(), "ln", 420.0)),
+        });
+        let lp = crate::watcher::LivePlay {
+            in_play: true,
+            geki: 400,
+            n300: 80,
+            katu: 15,
+            n100: 5,
+            n50: 0,
+            misses: 2,
+            max_combo: 250,
+            time_ms: 61_000.0,
+            ur: Some(74.2),
+            raw_ur: Some(74.2),
+            mean_ms: Some(-1.8),
+            ..Default::default()
+        };
+        a.live_pp = Some(crate::live_pp::LivePpSnapshot {
+            path,
+            rate: 1.0,
+            mods_bits: 0,
+            lazer: true,
+            is_mania: true,
+            stars: 6.45,
+            ss_pp: 512.0,
+            pp_98: 440.0,
+            pp_95: 325.0,
+            live_pp: Some(384.2),
+            if_fc_pp: Some(465.0),
+            live_acc: Some(97.82),
+            in_play: true,
+            hits: Some(lp),
+        });
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(w, ht))
+            .allow_missing_glyphs()
+            .with_context_setup(crate::theme::apply)
+            .build_ui_state(
+                |ui, a: &mut App| {
+                    let size = ui.ctx().input(|i| i.content_rect().size());
+                    crate::theme::scaled(ui, a.mini_scale(size));
+                    let m = crate::theme::px(8.) as i8;
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().inner_margin(m))
+                        .show(ui, |ui| a.mini_ui(ui));
+                },
+                a,
+            );
+        h.run_steps(4);
+        for lbl in ["400 / 80 / 15 / 5 / 0 / 2", "UR 74.2", "MA 5.0:1", "384 pp", "Alpha (Mid-High)"] {
+            let r = h.get_by_label(lbl).rect();
+            assert!(
+                r.right() <= w + 0.5 && r.bottom() <= ht + 0.5,
+                "{lbl} clipped out of {w}×{ht} window during live play: {r:?}"
+            );
+        }
+    }
+
+    // osu!standard live play shows 300/100/50/miss, live UR, and combo
+    let ctx = egui::Context::default();
+    let mut a = app(prefs(), &ctx);
+    let path = PathBuf::from("std_live.osu");
+    a.obs.path = Some(path.clone());
+    a.live = Some(40_000.0);
+    let mut std_analysis = Arc::try_unwrap(mock_analysis_4k(path.clone(), "rice", 0.0)).ok().unwrap();
+    std_analysis.dan_report = None;
+    std_analysis.keys = 0;
+    a.shown = Some(Selected { path: path.clone(), rate: 1.0, mods: String::new(), result: Ok(Arc::new(std_analysis)) });
+    let std_lp = crate::watcher::LivePlay {
+        in_play: true,
+        n300: 240,
+        n100: 12,
+        n50: 1,
+        misses: 0,
+        max_combo: 195,
+        time_ms: 40_000.0,
+        ur: Some(82.4),
+        raw_ur: Some(82.4),
+        mean_ms: Some(0.4),
+        ..Default::default()
+    };
+    a.live_pp = Some(crate::live_pp::LivePpSnapshot {
+        path,
+        rate: 1.0,
+        mods_bits: 0,
+        lazer: true,
+        is_mania: false,
+        stars: 6.12,
+        ss_pp: 350.0,
+        pp_98: 295.0,
+        pp_95: 240.0,
+        live_pp: Some(180.0),
+        if_fc_pp: Some(312.0),
+        live_acc: Some(96.71),
+        in_play: true,
+        hits: Some(std_lp),
+    });
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(376., 190.))
+        .allow_missing_glyphs()
+        .with_context_setup(crate::theme::apply)
+        .build_ui_state(|ui, a: &mut App| a.mini_ui(ui), a);
+    h.step();
+    h.get_by_label("240 / 12 / 1 / 0");
+    h.get_by_label("UR 82.4");
+    h.get_by_label("195x");
 }

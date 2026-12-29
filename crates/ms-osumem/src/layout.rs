@@ -181,6 +181,11 @@ impl Layout {
     pub fn base_size(&self) -> u32 {
         self.size.div_ceil(SLOT) * SLOT + 16
     }
+
+    /// Instance payload size in bytes (also the element stride inside a `T[]` array of value types).
+    pub fn value_size(&self) -> u32 {
+        self.size
+    }
 }
 
 pub struct Layouts {
@@ -546,6 +551,8 @@ mod tests {
 
     #[test]
     fn the_object_size_counts_the_header_and_rounds_up() {
-        assert_eq!(Layout { size: 1805, ..Layout::default() }.base_size(), 1824);
+        let l = Layout { size: 1805, ..Layout::default() };
+        assert_eq!(l.base_size(), 1824);
+        assert_eq!(l.value_size(), 1805);
     }
 }

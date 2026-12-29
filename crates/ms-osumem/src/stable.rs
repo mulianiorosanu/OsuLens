@@ -89,6 +89,33 @@ impl Stable {
         Some((json!({"300": great, "geki": geki, "100": ok, "katu": katu, "50": meh, "0": miss}), [geki, great, katu, ok, meh, miss]))
     }
 
+    fn hit_errors(&self, score: u64) -> Option<Vec<f64>> {
+        let list = self.i32(score + 0x38)?;
+        if list == 0 {
+            return Some(Vec::new());
+        }
+        let items = self.i32(list + 0x4)?;
+        let size = self.p.i32(list + 0xc)?;
+        if items == 0 || !(0..=100_000).contains(&size) {
+            return None;
+        }
+        let cap = self.p.i32(items + 0x4)?;
+        if size > cap {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize * 4];
+        if !self.p.read(items + 0x8, &mut buf) {
+            return None;
+        }
+        Some(
+            buf.chunks_exact(4)
+                .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .filter(|v| v.abs() <= 1000)
+                .map(f64::from)
+                .collect(),
+        )
+    }
+
     fn score_mods(&self, score: u64) -> Option<u32> {
         let m = self.i32(score + 0x1c)?;
         Some(self.p.i32(m + 0xc)? as u32 ^ self.p.i32(m + 0x8)? as u32)
@@ -104,7 +131,7 @@ impl Stable {
         let accuracy = accuracy(&counts, bits & SCORE_V2 != 0);
         let mode = self.p.i32(base + 0x64)?;
         Some(json!({"playerName": self.p.string(self.i32(base + 0x28)?)?, "mode": {"number": mode, "name": if mode == 3 { "mania" } else { "" }}, "score": self.p.i32(base + 0x78)?,
-                    "accuracy": accuracy, "hits": hits, "mods": mods(bits), "maxCombo": self.p.i16(base + 0x68)?, "rank": crate::grade(accuracy, bits & (8 | 1024) != 0),
+                    "accuracy": accuracy, "hits": hits, "hitErrors": self.hit_errors(base).unwrap_or_default(), "mods": mods(bits), "maxCombo": self.p.i16(base + 0x68)?, "rank": crate::grade(accuracy, bits & (8 | 1024) != 0),
                     "createdAt": crate::net_date(self.p.i32(base + 0xa4)?, self.p.i32(base + 0xa0)?)?}))
     }
 
@@ -129,6 +156,7 @@ impl Stable {
                 bits = self.score_mods(score)?;
                 let (hits, counts) = self.hits(score)?;
                 seen.hits = hits;
+                seen.hit_errors = self.hit_errors(score).unwrap_or_default();
                 seen.max_combo = self.p.i16(score + 0x68).map(i32::from).unwrap_or(0);
                 seen.accuracy = accuracy(&counts, bits & SCORE_V2 != 0);
             }

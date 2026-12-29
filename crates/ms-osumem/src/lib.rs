@@ -25,6 +25,7 @@ struct Seen {
     length: f64,
     mods: Value,
     hits: Value,
+    hit_errors: Vec<f64>,
     max_combo: i32,
     accuracy: f64,
     replay: bool,
@@ -152,7 +153,7 @@ impl Reader {
         }
         let (mode, first, last) = self.chart.as_ref()?.1;
         let frame = json!({"client": self.client, "state": {"name": seen.state}, "game": {"paused": paused, "replay": seen.replay},
-                           "play": {"mods": seen.mods, "hits": seen.hits, "maxCombo": seen.max_combo, "accuracy": seen.accuracy}, "profile": {"name": seen.profile}, "resultsScreen": seen.results,
+                           "play": {"mods": seen.mods, "hits": seen.hits, "maxCombo": seen.max_combo, "accuracy": seen.accuracy, "hitErrors": seen.hit_errors}, "profile": {"name": seen.profile}, "resultsScreen": seen.results,
                            "beatmap": {"id": seen.id, "mode": {"number": mode}, "time": {"live": seen.time, "firstObject": first, "lastObject": last, "mp3Length": seen.length}},
                            "files": {"beatmap": seen.file}, "folders": {"songs": seen.songs, "beatmap": seen.folder, "game": seen.game}});
         self.last = Some(frame.clone());

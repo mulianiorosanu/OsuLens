@@ -440,18 +440,228 @@ fn pp_tooltip(snap: &LivePpSnapshot) -> String {
             lines.push(format!("{phase}: {live_pp:.1}pp{acc}{proj}"));
         }
         if snap.is_mania {
-            lines.push(format!(
-                "Hits: {} / {} / {} / {} / {} / {} miss",
-                lp.geki, lp.n300, lp.katu, lp.n100, lp.n50, lp.misses
-            ));
+            let ma = format_ma_ratio(lp.geki, lp.n300);
+            lines.push(format!("Hits: {} · MA {ma}", format_judgements_text(lp, true)));
         } else {
             lines.push(format!(
-                "Hits: {} / {} / {} / {} miss · {}x max combo",
-                lp.n300, lp.n100, lp.n50, lp.misses, lp.max_combo
+                "Hits: {} · {}x max combo",
+                format_judgements_text(lp, false),
+                lp.max_combo
             ));
+        }
+        if let Some(ur) = lp.ur {
+            let mean = lp.mean_ms.map_or(String::new(), |m| format!(" · mean {m:+.1}ms"));
+            lines.push(format!("UR {ur:.1}{mean}"));
         }
     }
     lines.join("\n")
+}
+
+/// Format osu!mania MA ratio (`300g / 300`).
+pub fn format_ma_ratio(geki: u32, n300: u32) -> String {
+    if n300 > 0 {
+        let r = f64::from(geki) / f64::from(n300);
+        if r >= 100.0 {
+            format!("{r:.0}:1")
+        } else {
+            format!("{r:.1}:1")
+        }
+    } else if geki > 0 {
+        "∞".to_string()
+    } else {
+        "—".to_string()
+    }
+}
+
+/// Format live Unstable Rate (`UR 74.2` or `UR —` before 2 timed hits arrive).
+pub fn format_live_ur(lp: &crate::watcher::LivePlay) -> String {
+    match lp.ur {
+        Some(u) if u.is_finite() => format!("UR {u:.1}"),
+        _ => "UR —".to_string(),
+    }
+}
+
+/// Format live judgement counts as a plain string (`300g/300/200/100/50/miss` or `300/100/50/miss`).
+pub fn format_judgements_text(lp: &crate::watcher::LivePlay, is_mania: bool) -> String {
+    if is_mania {
+        format!("{} / {} / {} / {} / {} / {}", lp.geki, lp.n300, lp.katu, lp.n100, lp.n50, lp.misses)
+    } else {
+        format!("{} / {} / {} / {}", lp.n300, lp.n100, lp.n50, lp.misses)
+    }
+}
+
+fn build_judgements_job(lp: &crate::watcher::LivePlay, is_mania: bool, sz: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let num_fmt = |color: Color32| TextFormat {
+        font_id: FontId::new(sz, FontFamily::Name("bold".into())),
+        color,
+        ..TextFormat::default()
+    };
+    let sep_fmt = TextFormat {
+        font_id: FontId::new(sz * 0.9, FontFamily::Proportional),
+        color: DIM.gamma_multiply(0.55),
+        ..TextFormat::default()
+    };
+    let miss_col = if lp.misses > 0 {
+        Color32::from_rgb(0xf8, 0x71, 0x71)
+    } else {
+        Color32::from_rgb(0xf8, 0x71, 0x71).gamma_multiply(0.55)
+    };
+    let items: Vec<(u32, Color32)> = if is_mania {
+        vec![
+            (lp.geki, Color32::from_rgb(0x9b, 0xe8, 0xff)),
+            (lp.n300, Color32::from_rgb(0xf6, 0xc4, 0x53)),
+            (lp.katu, Color32::from_rgb(0x4a, 0xde, 0x80)),
+            (lp.n100, Color32::from_rgb(0x60, 0xa5, 0xfa)),
+            (lp.n50, Color32::from_rgb(0xc0, 0x84, 0xfc)),
+            (lp.misses, miss_col),
+        ]
+    } else {
+        vec![
+            (lp.n300, Color32::from_rgb(0x60, 0xa5, 0xfa)),
+            (lp.n100, Color32::from_rgb(0x4a, 0xde, 0x80)),
+            (lp.n50, Color32::from_rgb(0xfb, 0xbf, 0x24)),
+            (lp.misses, miss_col),
+        ]
+    };
+    for (i, (val, col)) in items.into_iter().enumerate() {
+        if i > 0 {
+            job.append(" / ", 0.0, sep_fmt.clone());
+        }
+        job.append(&val.to_string(), 0.0, num_fmt(col));
+    }
+    job
+}
+
+fn build_kv_job(key: &str, val: &str, val_color: Color32, sz: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    if !key.is_empty() {
+        job.append(
+            key,
+            0.0,
+            TextFormat {
+                font_id: FontId::new(sz * 0.9, FontFamily::Proportional),
+                color: DIM,
+                ..TextFormat::default()
+            },
+        );
+    }
+    job.append(
+        val,
+        0.0,
+        TextFormat {
+            font_id: FontId::new(sz, FontFamily::Name("bold".into())),
+            color: val_color,
+            ..TextFormat::default()
+        },
+    );
+    job
+}
+
+/// Compact live telemetry bar shown during gameplay (and held on the results screen):
+/// colour-coded judgements + live UR + MA ratio (mania) / max combo (standard).
+fn render_live_strip(ui: &mut Ui, lp: &crate::watcher::LivePlay, is_mania: bool, rate: f64) {
+    let sz = theme::small() * 0.94;
+    let judg_job = build_judgements_job(lp, is_mania, sz);
+    let judg_tip = if is_mania {
+        format!(
+            "MAX (300g): {} · 300: {} · 200: {} · 100: {} · 50: {} · Miss: {}",
+            lp.geki, lp.n300, lp.katu, lp.n100, lp.n50, lp.misses
+        )
+    } else {
+        format!("300: {} · 100: {} · 50: {} · Miss: {}", lp.n300, lp.n100, lp.n50, lp.misses)
+    };
+
+    let ur_val = match lp.ur {
+        Some(u) if u.is_finite() => format!("{u:.1}"),
+        _ => "—".to_string(),
+    };
+    let ur_col = if lp.ur.is_some_and(f64::is_finite) { TEXT } else { DIM };
+    let ur_job = build_kv_job("UR ", &ur_val, ur_col, sz);
+    let ur_tip = match lp.ur {
+        Some(u) if u.is_finite() => {
+            let mut t = format!("Unstable Rate: {u:.2}");
+            if let Some(raw) = lp.raw_ur.filter(|r| (r - u).abs() > 0.05) {
+                t.push_str(&format!(" (raw {raw:.2} @ {rate:.2}×)"));
+            }
+            if let Some(m) = lp.mean_ms.filter(|m| m.is_finite()) {
+                let side = if m < -0.5 { "early" } else if m > 0.5 { "late" } else { "centered" };
+                t.push_str(&format!("\nMean offset: {m:+.2} ms ({side})"));
+            }
+            t
+        }
+        _ => "Unstable Rate (waiting for timed hits…)".to_string(),
+    };
+
+    let (ratio_job, ratio_tip) = if is_mania {
+        let ma = format_ma_ratio(lp.geki, lp.n300);
+        let ma_col = if lp.geki == 0 && lp.n300 == 0 {
+            DIM
+        } else if lp.n300 == 0 || f64::from(lp.geki) / f64::from(lp.n300) >= 3.0 {
+            Color32::from_rgb(0x9b, 0xe8, 0xff)
+        } else {
+            TEXT
+        };
+        let rest = lp.katu + lp.n100 + lp.n50 + lp.misses;
+        let pa = if rest > 0 {
+            format!("{:.1}:1", f64::from(lp.geki + lp.n300) / f64::from(rest))
+        } else if lp.geki + lp.n300 > 0 {
+            "∞".to_string()
+        } else {
+            "—".to_string()
+        };
+        let exact = if lp.n300 > 0 {
+            format!("{:.2}:1 ({} / {})", f64::from(lp.geki) / f64::from(lp.n300), lp.geki, lp.n300)
+        } else {
+            ma.clone()
+        };
+        (
+            build_kv_job("MA ", &ma, ma_col, sz),
+            format!("MA ratio (300g / 300): {exact}\nPA ratio (300g+300 / 200-Miss): {pa}"),
+        )
+    } else {
+        (
+            build_kv_job("", &format!("{}x", lp.max_combo), TEXT, sz),
+            format!("Max combo: {}x", lp.max_combo),
+        )
+    };
+
+    let frame = egui::Frame::new()
+        .fill(Color32::from_black_alpha(78))
+        .stroke(Stroke::new(px(1.0), theme::BORDER.gamma_multiply(0.45)))
+        .corner_radius(px(5.0))
+        .inner_margin(egui::Margin::symmetric(px(6.5) as i8, px(3.0) as i8));
+
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let judg_w = ui.fonts_mut(|f| f.layout_job(judg_job.clone())).size().x;
+        let ur_w = ui.fonts_mut(|f| f.layout_job(ur_job.clone())).size().x;
+        let ratio_w = ui.fonts_mut(|f| f.layout_job(ratio_job.clone())).size().x;
+        let gap = px(7.0);
+        let fits_one_row = judg_w + gap + ur_w + gap + ratio_w <= ui.available_width() + 0.5;
+
+        if fits_one_row {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.add(egui::Label::new(judg_job).selectable(false)).on_hover_text(&judg_tip);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    ui.add(egui::Label::new(ratio_job).selectable(false)).on_hover_text(&ratio_tip);
+                    ui.add(egui::Label::new(ur_job).selectable(false)).on_hover_text(&ur_tip);
+                });
+            });
+        } else {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = px(1.5);
+                ui.add(egui::Label::new(judg_job).truncate().selectable(false)).on_hover_text(&judg_tip);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    ui.add(egui::Label::new(ur_job).selectable(false)).on_hover_text(&ur_tip);
+                    ui.add(egui::Label::new(ratio_job).selectable(false)).on_hover_text(&ratio_tip);
+                });
+            });
+        }
+    });
 }
 
 /// osu!lazer mod category colour (`OsuColour.ForModType`) for an uppercase mod acronym.
@@ -920,7 +1130,20 @@ impl App {
                     });
                 });
 
-                // 3. Divider + Bottom info strip: Reform ISOR dan (text) · Length · LN % · LN dan (only if NOT reference)
+                // 3. Live gameplay telemetry bar (judgements, UR, ratio) during active play / results
+                let live_hits = if self.preview_rate.is_some() {
+                    None
+                } else {
+                    active_pp.as_ref().and_then(|s| s.hits.as_ref()).or(self.live_play.as_ref())
+                };
+                if let Some(lp) = live_hits {
+                    let is_mania = active_pp.as_ref().map_or(a.std_report.is_none(), |s| s.is_mania);
+                    let rate = active_pp.as_ref().map_or(a.rate, |s| s.rate);
+                    ui.add_space(px(1.0));
+                    render_live_strip(ui, lp, is_mania, rate);
+                }
+
+                // 4. Divider + Bottom info strip: Reform ISOR dan (text) · Length · LN % · LN dan (only if NOT reference)
                 ui.add_space(px(1.0));
                 let sep_rect = ui.allocate_exact_size(Vec2::new(ui.available_width(), px(1.0)), Sense::hover()).0;
                 ui.painter().rect_filled(sep_rect, 0.0, theme::BORDER.gamma_multiply(0.6));
@@ -1025,6 +1248,18 @@ impl App {
                         self.mini_pp_block(ui, active_pp.as_ref(), None);
                     });
                 });
+
+                let live_hits = if self.preview_rate.is_some() {
+                    None
+                } else {
+                    active_pp.as_ref().and_then(|s| s.hits.as_ref()).or(self.live_play.as_ref())
+                };
+                if let Some(lp) = live_hits {
+                    let is_mania = active_pp.as_ref().map_or(true, |s| s.is_mania);
+                    let rate = active_pp.as_ref().map_or(eff_rate, |s| s.rate);
+                    ui.add_space(px(1.0));
+                    render_live_strip(ui, lp, is_mania, rate);
+                }
 
                 ui.add_space(px(1.0));
                 let sep_rect = ui.allocate_exact_size(Vec2::new(ui.available_width(), px(1.0)), Sense::hover()).0;
