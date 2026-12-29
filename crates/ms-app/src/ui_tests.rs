@@ -1349,6 +1349,12 @@ fn mini_window_auto_scales_so_text_never_clips_at_small_sizes() {
                 a,
             );
         h.run_steps(4);
+        let msd_r = h.get_by_label("26.42 MSD").rect();
+        let pp_r = h.get_by_label("512 pp").rect();
+        assert!(
+            (msd_r.top() - pp_r.top()).abs() <= 1.0 && (msd_r.bottom() - pp_r.bottom()).abs() <= 1.0,
+            "MSD and PP hero numbers must align horizontally: msd={msd_r:?} pp={pp_r:?}"
+        );
         for lbl in ["Galaxy Collapse", "[4K Insane]", "26.42 MSD", "512 pp", "Alpha (Mid-High)", "2:00", "LN 42%", "LN 8th Dan"] {
             let r = h.get_by_label(lbl).rect();
             assert!(

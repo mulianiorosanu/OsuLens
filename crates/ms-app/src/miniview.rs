@@ -480,14 +480,14 @@ impl App {
                     }
                 });
 
-                // Big stylized live PP readout ("384 pp")
+                // Big stylized live PP readout ("384 pp"), same hero size as MSD so baselines align
                 let pp_int = format!("{live_pp:.0}");
                 stylized_hero(
                     ui,
                     &pp_int,
                     None,
                     Some(("pp", false)),
-                    theme::body() * 2.35,
+                    theme::body() * 2.50,
                     &stops,
                     format!("{pp_int} pp"),
                 )
@@ -516,7 +516,7 @@ impl App {
                     &pp_int,
                     None,
                     Some(("pp", false)),
-                    theme::body() * 2.35,
+                    theme::body() * 2.50,
                     &stops,
                     format!("{pp_int} pp"),
                 )
@@ -568,7 +568,7 @@ impl App {
                     &int_part,
                     Some(&frac_part),
                     Some(("MSD", true)),
-                    theme::body() * 2.55,
+                    theme::body() * 2.50,
                     &cols,
                     format!("{val:.2} MSD"),
                 )
@@ -586,7 +586,9 @@ impl App {
             } else if a.std_report.is_some() || a.keys != 4 {
                 let sr = a.osu_stars.unwrap_or(a.overall);
                 let eyebrow = if a.std_report.is_some() { "OSU!STD SR".to_string() } else { format!("{}K SR", a.keys) };
-                ui.label(RichText::new(eyebrow).size(theme::small() * 0.88).color(DIM));
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::left_to_right(Align::Center), |ui| {
+                    ui.label(RichText::new(eyebrow).size(theme::small() * 0.88).color(DIM));
+                });
                 let (int_part, frac_part) = split_two_decimals(sr);
                 let cols = [Color32::from_rgb(0xff, 0xd9, 0x66), CONVERT];
                 stylized_hero(
@@ -594,7 +596,7 @@ impl App {
                     &int_part,
                     Some(&frac_part),
                     Some(("★", false)),
-                    theme::body() * 2.45,
+                    theme::body() * 2.50,
                     &cols,
                     format!("{sr:.2}★"),
                 )
@@ -609,13 +611,15 @@ impl App {
                         .color(DIM),
                 );
             } else {
-                ui.label(RichText::new("4K MINACALC").size(theme::small() * 0.88).color(DIM));
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::left_to_right(Align::Center), |ui| {
+                    ui.label(RichText::new("4K MINACALC").size(theme::small() * 0.88).color(DIM));
+                });
                 stylized_hero(
                     ui,
                     "—",
                     None,
                     Some(("MSD", true)),
-                    theme::body() * 2.4,
+                    theme::body() * 2.50,
                     &[DIM],
                     "— MSD".to_string(),
                 )
@@ -689,11 +693,11 @@ impl App {
                     });
                 });
 
-                // 2. Hero row: Stylized big MSD (left) + Stylized live PP reader (right)
+                // 2. Hero row: Stylized big MSD (left) + Stylized live PP reader (right), top-aligned on the same row
                 ui.add_space(px(1.0));
-                ui.horizontal(|ui| {
+                let full_w = ui.available_width();
+                ui.allocate_ui_with_layout(Vec2::new(full_w, 0.0), Layout::left_to_right(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.x = px(6.0);
-                    let full_w = ui.available_width();
                     let left_w = (full_w * 0.54).max(px(96.0));
                     ui.allocate_ui(Vec2::new(left_w, 0.0), |ui| {
                         self.mini_msd_block(ui, a);
@@ -778,8 +782,8 @@ impl App {
                 );
                 ui.add(egui::Label::new(RichText::new(format!("[{}]", p.version)).size(theme::small()).color(DIM)).truncate());
                 ui.add_space(px(4.0));
-                ui.horizontal(|ui| {
-                    let full_w = ui.available_width();
+                let full_w = ui.available_width();
+                ui.allocate_ui_with_layout(Vec2::new(full_w, 0.0), Layout::left_to_right(Align::Min), |ui| {
                     ui.allocate_ui(Vec2::new(full_w * 0.54, 0.0), |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("…").font(FontId::new(theme::body() * 2.2, FontFamily::Name("bold".into()))).color(DIM));
