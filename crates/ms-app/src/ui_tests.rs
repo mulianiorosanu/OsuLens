@@ -1275,6 +1275,7 @@ fn mini_window_shows_msd_length_reform_isor_title_diff_ln_and_live_pp() {
     h.step();
     h.get_by_label("Galaxy Collapse");
     h.get_by_label("[4K Insane]");
+    h.get_by_label("NM");
     h.get_by_label("26.42 MSD");
     h.get_by_label("Alpha (Mid-High)");
     h.get_by_label("2:00");

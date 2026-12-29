@@ -175,16 +175,28 @@ fn paint_stylized_galley(
     }
 }
 
+/// Return the exact inked bounding box of a galley's glyphs relative to its origin,
+/// allowing pixel-accurate visual centering (ignoring empty descender space on uppercase labels)
+/// and exact digit baseline alignment.
+fn galley_ink_rect(galley: &egui::Galley) -> egui::Rect {
+    let mut r = egui::Rect::NOTHING;
+    for row in &galley.rows {
+        for v in &row.row.visuals.mesh.vertices {
+            r.extend_with(egui::pos2(row.pos.x + v.pos.x, row.pos.y + v.pos.y));
+        }
+    }
+    if r.is_positive() {
+        r
+    } else {
+        egui::Rect::from_min_size(egui::Pos2::ZERO, galley.size())
+    }
+}
+
 /// Return the bottom-most inked pixel Y coordinate within a galley (relative to galley origin),
 /// giving the exact visual baseline for digits (`0`–`9`) independent of font line-height padding.
 fn galley_ink_bottom(galley: &egui::Galley) -> f32 {
-    let mut max_y = 0.0_f32;
-    for row in &galley.rows {
-        for v in &row.row.visuals.mesh.vertices {
-            max_y = max_y.max(row.pos.y + v.pos.y);
-        }
-    }
-    if max_y > 0.0 { max_y } else { galley.size().y * 0.78 }
+    let r = galley_ink_rect(galley);
+    if r.max.y > 0.0 { r.max.y } else { galley.size().y * 0.78 }
 }
 
 /// Draw a stylized hero metric (`main_text` + optional smaller baseline-aligned `frac_text` +
@@ -252,7 +264,7 @@ fn stylized_hero(
     let num_w = main_galley.size().x + frac_galley.as_ref().map_or(0.0, |g| g.size().x);
     let unit_gap = if unit_galley.is_some() { px(4.5) } else { 0.0 };
     let unit_w = unit_galley.as_ref().map_or(0.0, |(g, as_pill, _)| {
-        if *as_pill { g.size().x + px(9.0) } else { g.size().x }
+        if *as_pill { galley_ink_rect(g).width() + px(10.0) } else { g.size().x }
     });
     let total_w = num_w + unit_gap + unit_w;
     let total_h = main_galley.size().y;
@@ -279,8 +291,9 @@ fn stylized_hero(
     if let Some((ug, as_pill, ref_base)) = unit_galley {
         let ux = rect.left() + num_w + unit_gap;
         if as_pill {
-            let ph = ug.size().y + px(3.5);
-            let pw = ug.size().x + px(9.0);
+            let ink = galley_ink_rect(&ug);
+            let ph = ink.height() + px(7.5);
+            let pw = ink.width() + px(10.0);
             let py = main_origin.y + main_base - ph + px(0.5);
             let pill_rect = egui::Rect::from_min_size(egui::pos2(ux, py), Vec2::new(pw, ph));
             let p = ui.painter();
@@ -295,7 +308,10 @@ fn stylized_hero(
                 Stroke::new(px(1.0), accent.gamma_multiply(0.75)),
                 egui::StrokeKind::Inside,
             );
-            let txt_pos = egui::pos2(pill_rect.center().x - ug.size().x / 2.0, pill_rect.center().y - ug.size().y / 2.0);
+            let txt_pos = egui::emath::GuiRounding::round_to_pixels(
+                pill_rect.center() - ink.center().to_vec2(),
+                ui.pixels_per_point(),
+            );
             p.galley(txt_pos, ug, Color32::WHITE);
         } else {
             let uy = main_origin.y + (main_base - ref_base);
@@ -313,12 +329,18 @@ fn stylized_hero(
     response
 }
 
-/// Draw a sleek micro status pill (e.g. `LIVE`, `SS`, `PLAY`) with an optional glowing indicator dot.
+/// Draw a sleek micro status pill (e.g. `LIVE`, `SS`, `PLAY`, `NM`) with visually centered text
+/// and an optional glowing indicator dot.
 fn status_pill(ui: &mut Ui, text: &str, color: Color32, with_dot: bool) -> egui::Response {
     let font = FontId::new(theme::small() * 0.84, FontFamily::Name("bold".into()));
     let galley = ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, color.lerp_to_gamma(Color32::WHITE, 0.35)));
-    let dot_space = if with_dot { px(8.5) } else { 0.0 };
-    let size = Vec2::new(galley.size().x + dot_space + px(9.0), galley.size().y + px(2.5));
+    let ink = galley_ink_rect(&galley);
+    let pad_x = px(5.0);
+    let pad_y = px(3.2);
+    let dot_d = if with_dot { px(4.6) } else { 0.0 };
+    let dot_gap = if with_dot { px(4.0) } else { 0.0 };
+    let content_w = dot_d + dot_gap + ink.width();
+    let size = Vec2::new(content_w + pad_x * 2.0, (ink.height() + pad_y * 2.0).max(px(14.0)));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text.to_string()));
     let p = ui.painter();
@@ -333,14 +355,19 @@ fn status_pill(ui: &mut Ui, text: &str, color: Color32, with_dot: bool) -> egui:
         Stroke::new(px(1.0), color.gamma_multiply(0.7)),
         egui::StrokeKind::Inside,
     );
-    let mut x = rect.left() + px(4.5);
+    let mut x = rect.center().x - content_w / 2.0;
     if with_dot {
-        let c = egui::pos2(x + px(2.5), rect.center().y);
-        p.circle_filled(c, px(4.0), color.gamma_multiply(0.32));
-        p.circle_filled(c, px(2.3), color.lerp_to_gamma(Color32::WHITE, 0.25));
-        x += dot_space;
+        let c = egui::pos2(x + dot_d / 2.0, rect.center().y);
+        p.circle_filled(c, px(3.8), color.gamma_multiply(0.32));
+        p.circle_filled(c, px(2.2), color.lerp_to_gamma(Color32::WHITE, 0.25));
+        x += dot_d + dot_gap;
     }
-    p.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
+    let text_center = egui::pos2(x + ink.width() / 2.0, rect.center().y);
+    let txt_pos = egui::emath::GuiRounding::round_to_pixels(
+        text_center - ink.center().to_vec2(),
+        ui.pixels_per_point(),
+    );
+    p.galley(txt_pos, galley, Color32::WHITE);
     resp
 }
 
@@ -424,7 +451,8 @@ pub fn mod_category_color(acronym: &str) -> Color32 {
             Color32::from_rgb(0xff, 0x66, 0x66)
         }
         // Conversion (electric violet)
-        "RD" | "MR" | "DA" | "CL" | "TP" | "AL" | "SG" | "DS" | "IN" | "CS" | "HO" => {
+        "RD" | "MR" | "DA" | "CL" | "TP" | "AL" | "SG" | "DS" | "IN" | "CS" | "HO"
+        | "1K" | "2K" | "3K" | "4K" | "5K" | "6K" | "7K" | "8K" | "9K" | "10K" => {
             Color32::from_rgb(0xa3, 0x7f, 0xff)
         }
         // Automation (sky blue)
@@ -636,6 +664,25 @@ impl App {
         });
     }
 
+    fn render_mod_eyebrow(&self, ui: &mut Ui, fallback_mods: &str) {
+        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::left_to_right(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = px(3.5);
+            let mods = active_mods_list(self.obs.mods.as_deref(), fallback_mods);
+            let max_x = ui.max_rect().right();
+            for (idx, m) in mods.iter().enumerate() {
+                // Keep mod pills inside the left column width
+                let need = px(22.0);
+                if idx > 0 && ui.cursor().left() + need > max_x {
+                    let rem = mods.len() - idx;
+                    ui.label(RichText::new(format!("+{rem}")).size(theme::small() * 0.84).color(DIM));
+                    break;
+                }
+                let col = mod_category_color(m);
+                status_pill(ui, m, col, false);
+            }
+        });
+    }
+
     fn mini_msd_block(&self, ui: &mut Ui, a: &Analysis, active_pp: Option<&LivePpSnapshot>) {
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
             ui.spacing_mut().item_spacing.y = px(1.0);
@@ -653,15 +700,7 @@ impl App {
                     "stamina" => "Stamina",
                     _ => "Stream",
                 };
-                // Eyebrow matching the right PP column's height so both hero numbers sit on the same line
-                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::left_to_right(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!("{}K MINACALC", a.keys))
-                            .size(theme::small() * 0.88)
-                            .color(DIM),
-                    )
-                    .on_hover_text(&tip);
-                });
+                self.render_mod_eyebrow(ui, &a.mods);
 
                 let (int_part, frac_part) = split_two_decimals(val);
                 stylized_hero(
@@ -686,26 +725,7 @@ impl App {
                 .on_hover_text(&tip);
             } else if a.std_report.is_some() || a.keys != 4 {
                 let sr = active_pp.map(|s| s.stars).or(a.osu_stars).unwrap_or(a.overall);
-                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::left_to_right(Align::Center), |ui| {
-                    if a.std_report.is_some() {
-                        ui.spacing_mut().item_spacing.x = px(3.5);
-                        let mods = active_mods_list(self.obs.mods.as_deref(), &a.mods);
-                        let max_x = ui.max_rect().right();
-                        for (idx, m) in mods.iter().enumerate() {
-                            // Keep mod pills inside the left column width
-                            let need = px(22.0);
-                            if idx > 0 && ui.cursor().left() + need > max_x {
-                                let rem = mods.len() - idx;
-                                ui.label(RichText::new(format!("+{rem}")).size(theme::small() * 0.84).color(DIM));
-                                break;
-                            }
-                            let col = mod_category_color(m);
-                            status_pill(ui, m, col, false);
-                        }
-                    } else {
-                        ui.label(RichText::new(format!("{}K SR", a.keys)).size(theme::small() * 0.88).color(DIM));
-                    }
-                });
+                self.render_mod_eyebrow(ui, &a.mods);
                 let (int_part, frac_part) = split_two_decimals(sr);
                 let cols = sr_colours(sr);
                 stylized_hero(
@@ -729,9 +749,7 @@ impl App {
                 };
                 ui.add(egui::Label::new(RichText::new(sub).size(theme::small()).color(DIM)).truncate());
             } else {
-                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::left_to_right(Align::Center), |ui| {
-                    ui.label(RichText::new("4K MINACALC").size(theme::small() * 0.88).color(DIM));
-                });
+                self.render_mod_eyebrow(ui, &a.mods);
                 stylized_hero(
                     ui,
                     "—",
