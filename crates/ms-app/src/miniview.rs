@@ -1,0 +1,820 @@
+//! Compact Mini HUD window: stylized big MSD number, live PP reader, Reform ISOR dan (text),
+//! map length, title & difficulty name, LN percentage, and LN dan (only when not reference).
+use crate::app::App;
+use crate::fmt;
+use crate::live_pp::LivePpSnapshot;
+use crate::theme::{self, px, ACCENT, CONVERT, DIM, PURPLE, TEXT};
+use crate::viewer::Analysis;
+use eframe::egui::{
+    self,
+    epaint::text::{LayoutJob, TextFormat},
+    Align, Color32, CornerRadius, FontFamily, FontId, Layout, RichText, Sense, Shape, Stroke, Ui,
+    Vec2,
+};
+
+/// Smooth Etterna/MSD colour spectrum for the big MSD hero number.
+pub fn msd_colours(msd: f64) -> Vec<Color32> {
+    const STOPS: [(f64, u32); 7] = [
+        (10.0, 0x9aa4b2), // beginner cool slate
+        (15.0, 0x57d68d), // emerald green
+        (20.0, 0x56ccf2), // sky-cyan
+        (25.0, 0x7c9eff), // electric periwinkle
+        (30.0, 0xc084fc), // luminous violet
+        (35.0, 0xf6c453), // warm gold
+        (40.0, 0xff6b6b), // crimson-coral
+    ];
+    let rgb = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    let mix = |a: u32, b: u32, f: f64| -> u32 {
+        [16, 8, 0].iter().fold(0, |out, s| {
+            let (x, y) = (f64::from((a >> s) & 255), f64::from((b >> s) & 255));
+            out | (((x * (1.0 - f) + y * f).round() as u32) << s)
+        })
+    };
+    let sample = |x: f64| -> u32 {
+        if x <= STOPS[0].0 {
+            return STOPS[0].1;
+        }
+        for w in STOPS.windows(2) {
+            if x <= w[1].0 {
+                let f = ((x - w[0].0) / (w[1].0 - w[0].0)).clamp(0.0, 1.0);
+                return mix(w[0].1, w[1].1, f);
+            }
+        }
+        STOPS[STOPS.len() - 1].1
+    };
+    let lo = (msd - 4.0).max(STOPS[0].0);
+    vec![rgb(sample(lo)), rgb(sample(msd))]
+}
+
+fn lerp_stops(stops: &[Color32], f: f32) -> Color32 {
+    if stops.len() <= 1 {
+        return stops.first().copied().unwrap_or(Color32::WHITE);
+    }
+    let at = f.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
+    let i = (at.floor() as usize).min(stops.len() - 2);
+    stops[i].lerp_to_gamma(stops[i + 1], at - i as f32)
+}
+
+/// Draw a glossy 2D-gradient galley with a crisp dark drop shadow and subtle ambient glow.
+fn paint_stylized_galley(
+    ui: &Ui,
+    origin: egui::Pos2,
+    galley: &egui::Galley,
+    stops: &[Color32],
+    span_w: f32,
+    span_h: f32,
+) {
+    let painter = ui.painter();
+    let atlas = ui.fonts_mut(|f| f.font_image_size());
+    let glow_col = stops.last().copied().unwrap_or(ACCENT).gamma_multiply(0.18);
+    let shadow_col = Color32::from_black_alpha(205);
+    let shadow_off = Vec2::new(px(1.3), px(2.0));
+
+    for row in &galley.rows {
+        let base_mesh = &row.row.visuals.mesh;
+        if base_mesh.vertices.is_empty() {
+            continue;
+        }
+        let row_origin = origin.to_vec2() + row.pos.to_vec2();
+
+        // Subtle colored soft bloom behind the digits
+        for off in [Vec2::new(-px(1.0), 0.0), Vec2::new(px(1.0), 0.0), Vec2::new(0.0, px(1.0))] {
+            let mut glow = base_mesh.clone();
+            for v in &mut glow.vertices {
+                v.pos += row_origin + off;
+                v.uv.x /= atlas[0] as f32;
+                v.uv.y /= atlas[1] as f32;
+                v.color = glow_col;
+            }
+            painter.add(Shape::mesh(glow));
+        }
+
+        // Crisp dark drop shadow for readability over any beatmap background
+        let mut shadow = base_mesh.clone();
+        for v in &mut shadow.vertices {
+            v.pos += row_origin + shadow_off;
+            v.uv.x /= atlas[0] as f32;
+            v.uv.y /= atlas[1] as f32;
+            v.color = shadow_col;
+        }
+        painter.add(Shape::mesh(shadow));
+
+        // 2D glossy gradient fill: horizontal spectrum + vertical upper sheen
+        let mut fill = base_mesh.clone();
+        for v in &mut fill.vertices {
+            v.pos += row_origin;
+            v.uv.x /= atlas[0] as f32;
+            v.uv.y /= atlas[1] as f32;
+            let fx = ((v.pos.x - origin.x) / span_w.max(1.0)).clamp(0.0, 1.0);
+            let fy = ((v.pos.y - origin.y) / span_h.max(1.0)).clamp(0.0, 1.0);
+            let base = lerp_stops(stops, fx);
+            // Brighten upper half slightly for a crisp metallic/glass highlight
+            let glossy = if fy < 0.45 {
+                base.lerp_to_gamma(Color32::WHITE, (0.45 - fy) * 0.42)
+            } else {
+                base.lerp_to_gamma(Color32::from_rgb(0x10, 0x10, 0x18), (fy - 0.45) * 0.14)
+            };
+            v.color = glossy;
+        }
+        painter.add(Shape::mesh(fill));
+    }
+}
+
+/// Return the bottom-most inked pixel Y coordinate within a galley (relative to galley origin),
+/// giving the exact visual baseline for digits (`0`–`9`) independent of font line-height padding.
+fn galley_ink_bottom(galley: &egui::Galley) -> f32 {
+    let mut max_y = 0.0_f32;
+    for row in &galley.rows {
+        for v in &row.row.visuals.mesh.vertices {
+            max_y = max_y.max(row.pos.y + v.pos.y);
+        }
+    }
+    if max_y > 0.0 { max_y } else { galley.size().y * 0.78 }
+}
+
+/// Draw a stylized hero metric (`main_text` + optional smaller baseline-aligned `frac_text` +
+/// optional styled `unit_tag` on the right, either as a tinted pill or clean baseline label).
+fn stylized_hero(
+    ui: &mut Ui,
+    main_text: &str,
+    frac_text: Option<&str>,
+    unit_tag: Option<(&str, bool)>, // (text, as_pill)
+    main_size: f32,
+    stops: &[Color32],
+    a11y_label: String,
+) -> egui::Response {
+    let mut main_job = LayoutJob::default();
+    main_job.append(
+        main_text,
+        0.0,
+        TextFormat {
+            font_id: FontId::new(main_size, FontFamily::Name("bold".into())),
+            color: Color32::WHITE,
+            ..TextFormat::default()
+        },
+    );
+    let main_galley = ui.fonts_mut(|f| f.layout_job(main_job));
+    let frac_galley = frac_text.map(|ft| {
+        let mut fj = LayoutJob::default();
+        fj.append(
+            ft,
+            0.0,
+            TextFormat {
+                font_id: FontId::new(main_size * 0.64, FontFamily::Name("bold".into())),
+                color: Color32::WHITE,
+                ..TextFormat::default()
+            },
+        );
+        ui.fonts_mut(|f| f.layout_job(fj))
+    });
+
+    let accent = *stops.last().unwrap_or(&ACCENT);
+    let unit_galley = unit_tag.map(|(u, as_pill)| {
+        let sz = if as_pill {
+            (main_size * 0.31).max(theme::small() * 0.88)
+        } else {
+            (main_size * 0.42).max(theme::small())
+        };
+        let font = FontId::new(sz, FontFamily::Name("bold".into()));
+        let g = ui.fonts_mut(|f| {
+            f.layout_no_wrap(
+                u.to_string(),
+                font.clone(),
+                if as_pill { TEXT } else { accent.lerp_to_gamma(Color32::WHITE, 0.25) },
+            )
+        });
+        // Reference baseline at the unit's font size using a digit so descenders (like "pp")
+        // sit naturally below the number's baseline while the bowls rest squarely on it.
+        let ref_base = if as_pill {
+            g.size().y
+        } else {
+            let ref_g = ui.fonts_mut(|f| f.layout_no_wrap("0".to_string(), font, Color32::WHITE));
+            galley_ink_bottom(&ref_g)
+        };
+        (g, as_pill, ref_base)
+    });
+
+    let num_w = main_galley.size().x + frac_galley.as_ref().map_or(0.0, |g| g.size().x);
+    let unit_gap = if unit_galley.is_some() { px(4.5) } else { 0.0 };
+    let unit_w = unit_galley.as_ref().map_or(0.0, |(g, as_pill, _)| {
+        if *as_pill { g.size().x + px(9.0) } else { g.size().x }
+    });
+    let total_w = num_w + unit_gap + unit_w;
+    let total_h = main_galley.size().y;
+
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(total_w, total_h), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, a11y_label.clone()));
+
+    let main_origin = egui::emath::GuiRounding::round_to_pixels(rect.min, ui.pixels_per_point());
+    let main_base = galley_ink_bottom(&main_galley);
+    paint_stylized_galley(ui, main_origin, &main_galley, stops, num_w, total_h);
+
+    if let Some(fg) = frac_galley {
+        // Snap the fractional digits' exact ink bottom to the integer digits' exact ink bottom
+        let frac_base = galley_ink_bottom(&fg);
+        let frac_y = main_origin.y + (main_base - frac_base);
+        let frac_origin = egui::emath::GuiRounding::round_to_pixels(
+            egui::pos2(rect.left() + main_galley.size().x, frac_y),
+            ui.pixels_per_point(),
+        );
+        let tail_stops = [lerp_stops(stops, 0.72), accent];
+        paint_stylized_galley(ui, frac_origin, &fg, &tail_stops, fg.size().x, fg.size().y);
+    }
+
+    if let Some((ug, as_pill, ref_base)) = unit_galley {
+        let ux = rect.left() + num_w + unit_gap;
+        if as_pill {
+            let ph = ug.size().y + px(3.5);
+            let pw = ug.size().x + px(9.0);
+            let py = main_origin.y + main_base - ph + px(0.5);
+            let pill_rect = egui::Rect::from_min_size(egui::pos2(ux, py), Vec2::new(pw, ph));
+            let p = ui.painter();
+            p.rect_filled(
+                pill_rect,
+                CornerRadius::same(px(4.0) as u8),
+                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 44),
+            );
+            p.rect_stroke(
+                pill_rect,
+                CornerRadius::same(px(4.0) as u8),
+                Stroke::new(px(1.0), accent.gamma_multiply(0.75)),
+                egui::StrokeKind::Inside,
+            );
+            let txt_pos = egui::pos2(pill_rect.center().x - ug.size().x / 2.0, pill_rect.center().y - ug.size().y / 2.0);
+            p.galley(txt_pos, ug, Color32::WHITE);
+        } else {
+            let uy = main_origin.y + (main_base - ref_base);
+            let pos = egui::emath::GuiRounding::round_to_pixels(egui::pos2(ux, uy), ui.pixels_per_point());
+            let p = ui.painter();
+            p.galley_with_override_text_color(
+                pos + Vec2::new(px(1.1), px(1.6)),
+                ug.clone(),
+                Color32::from_black_alpha(205),
+            );
+            p.galley(pos, ug, Color32::WHITE);
+        }
+    }
+
+    response
+}
+
+/// Draw a sleek micro status pill (e.g. `LIVE`, `SS`, `PLAY`) with an optional glowing indicator dot.
+fn status_pill(ui: &mut Ui, text: &str, color: Color32, with_dot: bool) -> egui::Response {
+    let font = FontId::new(theme::small() * 0.84, FontFamily::Name("bold".into()));
+    let galley = ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, color.lerp_to_gamma(Color32::WHITE, 0.35)));
+    let dot_space = if with_dot { px(8.5) } else { 0.0 };
+    let size = Vec2::new(galley.size().x + dot_space + px(9.0), galley.size().y + px(2.5));
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text.to_string()));
+    let p = ui.painter();
+    p.rect_filled(
+        rect,
+        CornerRadius::same((size.y * 0.5) as u8),
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 38),
+    );
+    p.rect_stroke(
+        rect,
+        CornerRadius::same((size.y * 0.5) as u8),
+        Stroke::new(px(1.0), color.gamma_multiply(0.7)),
+        egui::StrokeKind::Inside,
+    );
+    let mut x = rect.left() + px(4.5);
+    if with_dot {
+        let c = egui::pos2(x + px(2.5), rect.center().y);
+        p.circle_filled(c, px(4.0), color.gamma_multiply(0.32));
+        p.circle_filled(c, px(2.3), color.lerp_to_gamma(Color32::WHITE, 0.25));
+        x += dot_space;
+    }
+    p.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
+    resp
+}
+
+/// Format the Reform ISOR estimate as clean, readable text (never relying on an icon).
+pub fn reform_isor_text(r: &ms_dan::DanReport) -> Option<(String, String)> {
+    let e = r.reform_isor.as_ref()?;
+    let text = format!("{} ({})", e.label, e.sublevel);
+    let corr = if e.corrections.is_empty() {
+        String::new()
+    } else {
+        format!("\nCorrections: {}", e.corrections.join(", "))
+    };
+    let tip = format!(
+        "Reform (ISOR): {} · {}\nDP {:.2} · {} ruler{corr}",
+        e.label, e.sublevel, e.dp, e.ruler_used
+    );
+    Some((text, tip))
+}
+
+/// Return the LN dan text ONLY when the map is routed as an LN map (i.e. NOT reference `(ref)`).
+pub fn ln_dan_if_not_reference(r: &ms_dan::DanReport) -> Option<(String, String)> {
+    if r.ln_route != "ln" {
+        return None;
+    }
+    let e = r.ln_course.as_ref()?;
+    let text = format!("LN {}", e.label);
+    let tip = format!(
+        "LN Course: {} ({}, DP {:.2})",
+        e.label, e.ln_family_label, e.dp
+    );
+    Some((text, tip))
+}
+
+fn msd_tooltip(m: &ms_dan::MsdScores) -> String {
+    format!(
+        "MinaCalc MSD: {:.2}\n\
+         Stream {:.2} · JS {:.2} · HS {:.2}\n\
+         Stamina {:.2} · Jack {:.2} · CJ {:.2} · Tech {:.2}",
+        m.overall, m.stream, m.jumpstream, m.handstream, m.stamina, m.jackspeed, m.chordjack, m.technical
+    )
+}
+
+fn pp_tooltip(snap: &LivePpSnapshot) -> String {
+    let rules = if snap.lazer { "osu!lazer" } else { "osu!stable" };
+    let mut lines = vec![format!(
+        "PP ({rules}, {:.2}★ @ {:.2}×)\nSS 100%: {:.1}pp · 98%: {:.1}pp · 95%: {:.1}pp",
+        snap.stars, snap.rate, snap.ss_pp, snap.pp_98, snap.pp_95
+    )];
+    if let Some(lp) = &snap.hits {
+        if let Some(live_pp) = snap.live_pp {
+            let phase = if snap.in_play { "Live" } else { "Result" };
+            let acc = snap.live_acc.map_or(String::new(), |a| format!(" ({a:.2}%)"));
+            let proj = snap.if_fc_pp.map_or(String::new(), |p| {
+                let lbl = if snap.is_mania { "Projected" } else { "If FC" };
+                format!(" · {lbl}: {p:.1}pp")
+            });
+            lines.push(format!("{phase}: {live_pp:.1}pp{acc}{proj}"));
+        }
+        if snap.is_mania {
+            lines.push(format!(
+                "Hits: {} / {} / {} / {} / {} / {} miss",
+                lp.geki, lp.n300, lp.katu, lp.n100, lp.n50, lp.misses
+            ));
+        } else {
+            lines.push(format!(
+                "Hits: {} / {} / {} / {} miss · {}x max combo",
+                lp.n300, lp.n100, lp.n50, lp.misses, lp.max_combo
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+/// Split a floating-point value formatted to 2 decimals into `(integer_part, ".dd")`.
+fn split_two_decimals(v: f64) -> (String, String) {
+    let full = format!("{v:.2}");
+    match full.split_once('.') {
+        Some((a, b)) => (a.to_string(), format!(".{b}")),
+        None => (full, String::new()),
+    }
+}
+
+impl App {
+    /// Scale the Mini HUD proportionally to its window size, flooring to 2.5% steps against
+    /// the measured unscaled content height so text never clips past the window bounds.
+    pub fn mini_scale(&self, window: Vec2) -> f32 {
+        let (w, h) = crate::settings::MINI;
+        let need_h = h.max(self.mini_need_h);
+        let ratio = (window.x / w).min(window.y / need_h);
+        ((ratio / 0.025).floor() * 0.025).clamp(0.45, 2.5)
+    }
+
+    /// Remember the user's Mini HUD size and position.
+    pub fn track_mini(&mut self, ctx: &egui::Context) {
+        let (size, outer, fullscreen, maximized, minimized) = ctx.input(|i| {
+            let v = i.viewport();
+            (i.viewport_rect().size(), v.outer_rect, v.fullscreen, v.maximized, v.minimized)
+        });
+        if fullscreen == Some(true) || maximized == Some(true) || minimized == Some(true) {
+            return;
+        }
+        let (size, at) = ((size.x, size.y), outer.map(|o| (o.left(), o.top())));
+        if size.0 > 1. && size != self.s.mini_win {
+            self.s.mini_win = size;
+            self.request_save();
+        }
+        if at.is_some() && at != self.s.mini_pos {
+            self.s.mini_pos = at;
+            self.request_save();
+        }
+    }
+
+    /// Context menu shared across the Mini HUD window.
+    fn mini_context_menu(&mut self, ui: &mut Ui, copy_target: Option<String>) {
+        if let Some(txt) = copy_target {
+            if ui.button("Copy “Artist - Title [Version]”").clicked() {
+                self.copy(txt);
+                ui.close();
+            }
+            ui.separator();
+        }
+        let mut above = self.s.keep_above;
+        if ui.checkbox(&mut above, "Always on top").changed() {
+            self.s.keep_above = above;
+            self.request_save();
+            let lvl = crate::windows::level(above);
+            ui.ctx().send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::WindowLevel(lvl));
+            ui.ctx().send_viewport_cmd_to(crate::windows::playlist_id(), egui::ViewportCommand::WindowLevel(lvl));
+            ui.ctx().send_viewport_cmd_to(crate::windows::mini_id(), egui::ViewportCommand::WindowLevel(lvl));
+        }
+        if ui.checkbox(&mut self.s.black_bg, "Black background (OBS)").changed() {
+            self.request_save();
+        }
+        ui.separator();
+        if ui.button("Close Mini HUD").clicked() {
+            self.s.mini_open = false;
+            self.request_save();
+            ui.close();
+        }
+    }
+
+    fn mini_length(&self, a: &Analysis) -> Option<(String, String)> {
+        let (t0, t1) = a.span?;
+        let total = (t1 - t0).max(0.0) / 1000.0 / a.rate;
+        if let Some(live) = self.live {
+            let left = (t1 - live.max(t0)).max(0.0) / 1000.0 / a.rate;
+            Some((
+                format!("{} / {}", fmt::clock(left), fmt::clock(total)),
+                format!("Time remaining / Total length ({}) at {:.2}×", fmt::clock(total), a.rate),
+            ))
+        } else {
+            Some((
+                fmt::clock(total),
+                format!("Map length (first to last note) at {:.2}×", a.rate),
+            ))
+        }
+    }
+
+    fn mini_pp_block(&self, ui: &mut Ui, snap: Option<&LivePpSnapshot>) {
+        // Right-aligned column; big numbers come from `stylized_hero` (always left-to-right "230 pp"),
+        // and eyebrow rows place their right-most element first under `right_to_left`.
+        ui.with_layout(Layout::top_down(Align::Max), |ui| {
+            ui.spacing_mut().item_spacing.y = px(1.0);
+            let Some(snap) = snap else {
+                ui.label(RichText::new("MAP PP").size(theme::small() * 0.88).color(DIM));
+                stylized_hero(
+                    ui,
+                    "…",
+                    None,
+                    Some(("pp", false)),
+                    theme::body() * 2.2,
+                    &[DIM],
+                    "… pp".to_string(),
+                );
+                theme::dim_small(ui, "reading PP…");
+                return;
+            };
+            let tip = pp_tooltip(snap);
+            if let Some(live_pp) = snap.live_pp {
+                let (stops, badge, pill_col, with_dot) = if snap.in_play {
+                    ([PURPLE, ACCENT], "LIVE", PURPLE, true)
+                } else {
+                    ([Color32::from_rgb(0xff, 0xe0, 0x82), CONVERT], "PLAY", CONVERT, false)
+                };
+                // Visually reads: "97.82%  [● LIVE]" flush against the right edge
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = px(5.0);
+                    status_pill(ui, badge, pill_col, with_dot).on_hover_text(&tip);
+                    if let Some(acc) = snap.live_acc {
+                        ui.label(RichText::new(format!("{acc:.2}%")).size(theme::small()).color(TEXT.gamma_multiply(0.9)))
+                            .on_hover_text(&tip);
+                    }
+                });
+
+                // Big stylized live PP readout ("384 pp")
+                let pp_int = format!("{live_pp:.0}");
+                stylized_hero(
+                    ui,
+                    &pp_int,
+                    None,
+                    Some(("pp", false)),
+                    theme::body() * 2.35,
+                    &stops,
+                    format!("{pp_int} pp"),
+                )
+                .on_hover_text(&tip);
+
+                let misses = snap.hits.as_ref().map_or(0, |h| h.misses);
+                let sub = match (snap.in_play, snap.if_fc_pp) {
+                    (true, Some(proj)) if misses > 0 => format!("→ {proj:.0}pp · {misses}x"),
+                    (true, Some(proj)) => format!("→ {proj:.0}pp · FC"),
+                    _ => format!("SS {:.0}pp", snap.ss_pp),
+                };
+                ui.add(egui::Label::new(RichText::new(sub).size(theme::small()).color(DIM)).truncate())
+                    .on_hover_text(&tip);
+            } else {
+                let stops = [ACCENT, Color32::from_rgb(0x7c, 0xb8, 0xff)];
+                // Visually reads: "[SS]  MAP PP" flush against the right edge
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = px(5.0);
+                    ui.label(RichText::new("MAP PP").size(theme::small() * 0.88).color(DIM)).on_hover_text(&tip);
+                    status_pill(ui, "SS", ACCENT, false).on_hover_text(&tip);
+                });
+
+                let pp_int = format!("{:.0}", snap.ss_pp);
+                stylized_hero(
+                    ui,
+                    &pp_int,
+                    None,
+                    Some(("pp", false)),
+                    theme::body() * 2.35,
+                    &stops,
+                    format!("{pp_int} pp"),
+                )
+                .on_hover_text(&tip);
+
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("98% {:.0} · 95% {:.0}", snap.pp_98, snap.pp_95))
+                            .size(theme::small())
+                            .color(DIM),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(&tip);
+            }
+        });
+    }
+
+    fn mini_msd_block(&self, ui: &mut Ui, a: &Analysis) {
+        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.y = px(1.0);
+            if let Some(msd) = a.dan_report.as_ref().and_then(|r| r.msd.as_ref()) {
+                let val = msd.overall;
+                let cols = msd_colours(val);
+                let tip = msd_tooltip(msd);
+                let dom = msd.dominant_skill();
+                let dom_label = match dom {
+                    "jumpstream" => "Jumpstream",
+                    "handstream" => "Handstream",
+                    "jackspeed" => "Jackspeed",
+                    "chordjack" => "Chordjack",
+                    "technical" => "Tech",
+                    "stamina" => "Stamina",
+                    _ => "Stream",
+                };
+                // Eyebrow matching the right PP column's height so both hero numbers sit on the same line
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::left_to_right(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("{}K MINACALC", a.keys))
+                            .size(theme::small() * 0.88)
+                            .color(DIM),
+                    )
+                    .on_hover_text(&tip);
+                });
+
+                let (int_part, frac_part) = split_two_decimals(val);
+                stylized_hero(
+                    ui,
+                    &int_part,
+                    Some(&frac_part),
+                    Some(("MSD", true)),
+                    theme::body() * 2.55,
+                    &cols,
+                    format!("{val:.2} MSD"),
+                )
+                .on_hover_text(&tip);
+
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{dom_label} {:.1}", msd.get(dom)))
+                            .size(theme::small())
+                            .color(DIM),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(&tip);
+            } else if a.std_report.is_some() || a.keys != 4 {
+                let sr = a.osu_stars.unwrap_or(a.overall);
+                let eyebrow = if a.std_report.is_some() { "OSU!STD SR".to_string() } else { format!("{}K SR", a.keys) };
+                ui.label(RichText::new(eyebrow).size(theme::small() * 0.88).color(DIM));
+                let (int_part, frac_part) = split_two_decimals(sr);
+                let cols = [Color32::from_rgb(0xff, 0xd9, 0x66), CONVERT];
+                stylized_hero(
+                    ui,
+                    &int_part,
+                    Some(&frac_part),
+                    Some(("★", false)),
+                    theme::body() * 2.45,
+                    &cols,
+                    format!("{sr:.2}★"),
+                )
+                .on_hover_text(if a.std_report.is_some() {
+                    "osu!standard star rating (MSD applies to 4K mania)."
+                } else {
+                    "osu! star rating (MinaCalc MSD applies to 4K mania)."
+                });
+                ui.label(
+                    RichText::new(if a.std_report.is_some() { "osu!std".to_string() } else { format!("{}K", a.keys) })
+                        .size(theme::small())
+                        .color(DIM),
+                );
+            } else {
+                ui.label(RichText::new("4K MINACALC").size(theme::small() * 0.88).color(DIM));
+                stylized_hero(
+                    ui,
+                    "—",
+                    None,
+                    Some(("MSD", true)),
+                    theme::body() * 2.4,
+                    &[DIM],
+                    "— MSD".to_string(),
+                )
+                .on_hover_text("MinaCalc MSD unavailable (place msd.exe in tools/bin/).");
+                if let Some(sr) = a.osu_stars {
+                    theme::dim_small(ui, format!("{sr:.2}★"));
+                }
+            }
+        });
+    }
+
+    /// Render the compact Mini HUD window contents.
+    pub fn mini_ui(&mut self, ui: &mut Ui) {
+        let analysis = self.analysis().cloned();
+        let bg = self.backdrop.current_texture().cloned();
+        let copy_txt = analysis.as_ref().map(|a| crate::mainview::search_text(a));
+        let active_pp = self.live_pp.as_ref().filter(|s| self.obs.path.as_ref() == Some(&s.path)).cloned();
+
+        // Darken the card slightly more so big numbers and right-side text pop over bright map backgrounds.
+        let mini_card_frame = egui::Frame::new()
+            .fill(Color32::from_rgba_premultiplied(0x16, 0x05, 0x05, 232))
+            .stroke(Stroke::new(1.0, theme::BORDER.gamma_multiply(0.75)))
+            .corner_radius(px(f32::from(theme::RADIUS) + 3.0))
+            .inner_margin(egui::Margin::symmetric(px(10.0) as i8, px(7.0) as i8));
+
+        ui.spacing_mut().item_spacing.y = px(3.0);
+        let resp = theme::card_with_bg(ui, mini_card_frame, bg.as_ref(), |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = px(3.5);
+
+            if let Some(a) = &analysis {
+                // 1. Header: Title + Difficulty Name (left), Rate pill (right)
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    let show_rate = (a.rate - 1.0).abs() > 0.004 || self.preview_rate.is_some();
+                    if show_rate {
+                        let tag = if self.preview_rate.is_some() {
+                            format!("{:.2}x*", a.rate)
+                        } else {
+                            format!("{:.2}x", a.rate)
+                        };
+                        status_pill(ui, &tag, ACCENT, false);
+                    }
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = px(0.5);
+                        let title = if a.title.is_empty() { "?" } else { a.title.as_str() };
+                        let t_lbl = ui.add(
+                            egui::Label::new(
+                                RichText::new(title)
+                                    .font(FontId::new(theme::body() * 1.1, FontFamily::Name("bold".into())))
+                                    .color(TEXT),
+                            )
+                            .truncate()
+                            .sense(Sense::click()),
+                        );
+                        let d_lbl = ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("[{}]", a.version))
+                                    .size(theme::small())
+                                    .color(DIM),
+                            )
+                            .truncate()
+                            .sense(Sense::click()),
+                        );
+                        let full_tip = format!("{} - {} [{}]\nClick to copy", a.artist, title, a.version);
+                        for r in [t_lbl, d_lbl] {
+                            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&full_tip);
+                            if r.clicked() {
+                                self.copy(crate::mainview::search_text(a));
+                            }
+                        }
+                    });
+                });
+
+                // 2. Hero row: Stylized big MSD (left) + Stylized live PP reader (right)
+                ui.add_space(px(1.0));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = px(6.0);
+                    let full_w = ui.available_width();
+                    let left_w = (full_w * 0.54).max(px(96.0));
+                    ui.allocate_ui(Vec2::new(left_w, 0.0), |ui| {
+                        self.mini_msd_block(ui, a);
+                    });
+                    let right_w = ui.available_width().max(px(72.0));
+                    ui.allocate_ui(Vec2::new(right_w, 0.0), |ui| {
+                        self.mini_pp_block(ui, active_pp.as_ref());
+                    });
+                });
+
+                // 3. Divider + Bottom info strip: Reform ISOR dan (text) · Length · LN % · LN dan (only if NOT reference)
+                ui.add_space(px(1.0));
+                let sep_rect = ui.allocate_exact_size(Vec2::new(ui.available_width(), px(1.0)), Sense::hover()).0;
+                ui.painter().rect_filled(sep_rect, 0.0, theme::BORDER.gamma_multiply(0.6));
+                ui.add_space(px(1.5));
+
+                let reform_tint = Color32::from_rgb(0x7c, 0xb8, 0xff);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(px(0.0), px(1.5));
+                    let mut first = true;
+                    let sep = |ui: &mut Ui, first: &mut bool| {
+                        if !*first {
+                            ui.label(RichText::new("  ·  ").size(theme::small()).color(DIM.gamma_multiply(0.75)));
+                        }
+                        *first = false;
+                    };
+
+                    if let Some(r) = &a.dan_report {
+                        if let Some((text, tip)) = reform_isor_text(r) {
+                            sep(ui, &mut first);
+                            ui.label(
+                                RichText::new(text)
+                                    .font(FontId::new(theme::body() * 0.94, FontFamily::Name("bold".into())))
+                                    .color(reform_tint),
+                            )
+                            .on_hover_text(tip);
+                        }
+                    } else if let Some(d7) = &a.dan_7k {
+                        sep(ui, &mut first);
+                        ui.label(
+                            RichText::new(format!("{} ({})", d7.label, d7.sublevel))
+                                .font(FontId::new(theme::body() * 0.94, FontFamily::Name("bold".into())))
+                                .color(PURPLE),
+                        )
+                        .on_hover_text(format!("7K Dan Estimate: {} · {} (Tier {:.2})", d7.label, d7.sublevel, d7.dp));
+                    }
+
+                    if let Some((len_txt, len_tip)) = self.mini_length(a) {
+                        sep(ui, &mut first);
+                        ui.label(RichText::new(len_txt).size(theme::body() * 0.92).color(TEXT))
+                            .on_hover_text(len_tip);
+                    }
+
+                    if a.std_report.is_none() {
+                        let ln_pct = 100.0 * a.ln_notes / a.notes.max(1) as f64;
+                        sep(ui, &mut first);
+                        ui.label(RichText::new(format!("LN {ln_pct:.0}%")).size(theme::body() * 0.92).color(DIM))
+                            .on_hover_text(format!("{:.0} long notes of {} total notes", a.ln_notes, a.notes));
+
+                        if let Some(r) = &a.dan_report {
+                            if let Some((ln_txt, ln_tip)) = ln_dan_if_not_reference(r) {
+                                sep(ui, &mut first);
+                                ui.label(
+                                    RichText::new(ln_txt)
+                                        .font(FontId::new(theme::body() * 0.94, FontFamily::Name("bold".into())))
+                                        .color(CONVERT),
+                                )
+                                .on_hover_text(ln_tip);
+                            }
+                        }
+                    }
+                });
+            } else if let Some(p) = &self.pending {
+                let title = if p.title.is_empty() { "?" } else { p.title.as_str() };
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(title)
+                            .font(FontId::new(theme::body() * 1.1, FontFamily::Name("bold".into())))
+                            .color(TEXT),
+                    )
+                    .truncate(),
+                );
+                ui.add(egui::Label::new(RichText::new(format!("[{}]", p.version)).size(theme::small()).color(DIM)).truncate());
+                ui.add_space(px(4.0));
+                ui.horizontal(|ui| {
+                    let full_w = ui.available_width();
+                    ui.allocate_ui(Vec2::new(full_w * 0.54, 0.0), |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("…").font(FontId::new(theme::body() * 2.2, FontFamily::Name("bold".into()))).color(DIM));
+                            theme::dim(ui, "Calculating MSD…");
+                        });
+                    });
+                    let right_w = ui.available_width().max(px(72.0));
+                    ui.allocate_ui(Vec2::new(right_w, 0.0), |ui| {
+                        self.mini_pp_block(ui, active_pp.as_ref());
+                    });
+                });
+            } else {
+                ui.label(
+                    RichText::new("OsuLens · Mini HUD")
+                        .font(FontId::new(theme::body() * 1.05, FontFamily::Name("bold".into())))
+                        .color(TEXT),
+                );
+                ui.add_space(px(6.0));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("–").font(FontId::new(theme::body() * 2.2, FontFamily::Name("bold".into()))).color(theme::BORDER));
+                    theme::dim(ui, "Select a map in osu!");
+                });
+            }
+        });
+        resp.response.context_menu(|ui| self.mini_context_menu(ui, copy_txt));
+
+        // Measure the true unscaled height (card + outer CentralPanel margins) so `mini_scale`
+        // automatically scales content down if needed and text never clips out of the window.
+        let s = theme::scale();
+        if s > 0.0 {
+            let measured = resp.response.rect.height() / s + 18.0;
+            if measured > 10.0 && (measured - self.mini_need_h).abs() > 1.5 {
+                self.mini_need_h = measured;
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+}

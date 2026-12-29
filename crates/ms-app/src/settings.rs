@@ -103,6 +103,7 @@ pub struct Keybindings {
     pub rate_reset: String,
     pub toggle_details: String,
     pub toggle_playlist: String,
+    pub toggle_mini: String,
     pub playlist_next: String,
     pub playlist_skip: String,
     pub toggle_warmup: String,
@@ -117,6 +118,7 @@ impl Default for Keybindings {
             rate_reset: eframe::egui::Key::Num0.name().to_string(),
             toggle_details: eframe::egui::Key::D.name().to_string(),
             toggle_playlist: eframe::egui::Key::P.name().to_string(),
+            toggle_mini: eframe::egui::Key::M.name().to_string(),
             playlist_next: eframe::egui::Key::N.name().to_string(),
             playlist_skip: eframe::egui::Key::S.name().to_string(),
             toggle_warmup: eframe::egui::Key::W.name().to_string(),
@@ -126,12 +128,13 @@ impl Default for Keybindings {
 }
 
 impl Keybindings {
-    pub const ACTIONS: [(&'static str, &'static str, &'static str); 9] = [
+    pub const ACTIONS: [(&'static str, &'static str, &'static str); 10] = [
         ("rate_down", "Main · Preview rate −0.05×", "Decrease preview rate"),
         ("rate_up", "Main · Preview rate +0.05×", "Increase preview rate"),
         ("rate_reset", "Main · Reset preview rate", "Return preview rate to Live (osu!)"),
         ("toggle_details", "Main · Toggle details", "Show or hide skill detail bars"),
         ("toggle_playlist", "Main · Toggle playlist", "Show or hide the playlist window"),
+        ("toggle_mini", "Main · Toggle Mini HUD", "Show or hide the compact MSD & live PP window"),
         ("playlist_next", "Playlist · Next pick", "Advance to the next recommended map"),
         ("playlist_skip", "Playlist · Skip pick (12h)", "Skip the current pick for 12 hours"),
         ("toggle_warmup", "Playlist · Toggle warmup", "Switch Warmup on / Warmup off"),
@@ -152,6 +155,7 @@ impl Keybindings {
             "rate_reset" => &self.rate_reset,
             "toggle_details" => &self.toggle_details,
             "toggle_playlist" => &self.toggle_playlist,
+            "toggle_mini" => &self.toggle_mini,
             "playlist_next" => &self.playlist_next,
             "playlist_skip" => &self.playlist_skip,
             "toggle_warmup" => &self.toggle_warmup,
@@ -167,6 +171,7 @@ impl Keybindings {
             "rate_reset" => self.rate_reset = name,
             "toggle_details" => self.toggle_details = name,
             "toggle_playlist" => self.toggle_playlist = name,
+            "toggle_mini" => self.toggle_mini = name,
             "playlist_next" => self.playlist_next = name,
             "playlist_skip" => self.playlist_skip = name,
             "toggle_warmup" => self.toggle_warmup = name,
@@ -188,6 +193,7 @@ impl Keybindings {
             rate_reset: get("rate_reset", &d.rate_reset),
             toggle_details: get("toggle_details", &d.toggle_details),
             toggle_playlist: get("toggle_playlist", &d.toggle_playlist),
+            toggle_mini: get("toggle_mini", &d.toggle_mini),
             playlist_next: get("playlist_next", &d.playlist_next),
             playlist_skip: get("playlist_skip", &d.playlist_skip),
             toggle_warmup: get("toggle_warmup", &d.toggle_warmup),
@@ -202,6 +208,7 @@ impl Keybindings {
             "rate_reset": self.rate_reset,
             "toggle_details": self.toggle_details,
             "toggle_playlist": self.toggle_playlist,
+            "toggle_mini": self.toggle_mini,
             "playlist_next": self.playlist_next,
             "playlist_skip": self.playlist_skip,
             "toggle_warmup": self.toggle_warmup,
@@ -269,9 +276,12 @@ pub struct Ui {
     pub details: bool,
     pub win: (f32, f32),
     pub recs_win: (f32, f32),
+    pub mini_win: (f32, f32),
     pub win_pos: Option<(f32, f32)>,
     pub recs_pos: Option<(f32, f32)>,
+    pub mini_pos: Option<(f32, f32)>,
     pub recs_open: bool,
+    pub mini_open: bool,
     pub stats_keys: Option<i64>, // the Stats page last viewed; None: all keymodes
     pub expanded: BTreeSet<(i64, String)>, // Stats skill families left open
     pub chart_hints: u32, // chart hovers that showed "Scroll to zoom…": it stops after a few
@@ -294,9 +304,11 @@ pub fn normalize_keys(v: &Value, default: &[i64]) -> Vec<i64> {
 /// The windows at 100 %. Resized, a window scales what it shows against these.
 pub const MAIN: (f32, f32) = (444., 305.);
 pub const LIST: (f32, f32) = (444., 484.);
+pub const MINI: (f32, f32) = (364., 184.);
 /// The sizes a first start opens with: the user's own on G835LX (2026-11-22, 501×344 and 501×542 px), which draw at 102.5 %.
 const MAIN_OPEN: (f32, f32) = (455.45, 312.73);
 const LIST_OPEN: (f32, f32) = (455.45, 492.73);
+const MINI_OPEN: (f32, f32) = (376., 190.);
 
 fn file() -> PathBuf {
     config().join("ui.json")
@@ -566,8 +578,8 @@ impl Ui {
             black_bg: v["black_bg"].as_bool().unwrap_or(false),
             details: v["details"].as_bool().unwrap_or(false),
             // the main window's cards took 34 pt of height from the timeline (2026-11-22): a size saved before them grows once
-            win: { let (w, h) = pair(v, "w", "h", (MAIN_OPEN.0, MAIN_OPEN.1 - 34.)); (w, h + if v.get("cards").is_some() { 0. } else { 34. }) }, recs_win: pair(v, "recs_w", "recs_h", LIST_OPEN),
-            win_pos: point(&v["pos"]), recs_pos: point(&v["recs_pos"]), recs_open: v["recs_open"].as_bool().unwrap_or(false),
+            win: { let (w, h) = pair(v, "w", "h", (MAIN_OPEN.0, MAIN_OPEN.1 - 34.)); (w, h + if v.get("cards").is_some() { 0. } else { 34. }) }, recs_win: pair(v, "recs_w", "recs_h", LIST_OPEN), mini_win: pair(v, "mini_w", "mini_h", MINI_OPEN),
+            win_pos: point(&v["pos"]), recs_pos: point(&v["recs_pos"]), mini_pos: point(&v["mini_pos"]), recs_open: v["recs_open"].as_bool().unwrap_or(false), mini_open: v["mini_open"].as_bool().unwrap_or(false),
             stats_keys: if v["stats_keys"] == "all" { None } else { Some(v["stats_keys"].as_i64().filter(|k| SUPPORTED_KEYS.contains(k)).unwrap_or(7)) },
             expanded: v["stats_expanded"].as_array().map_or_else(BTreeSet::new, |a| a.iter().filter_map(|x| { let (k, g) = x.as_str()?.split_once(':')?; Some((k.parse().ok()?, g.to_string())) }).collect()),
             chart_hints: v["chart_hints"].as_u64().map_or(0, |n| n as u32),
@@ -638,6 +650,10 @@ impl Ui {
         v["black_bg"] = json!(self.black_bg);
         v["reset_preview_rate"] = json!(self.reset_preview_rate);
         v["keybindings"] = self.keys_bind.to_json();
+        v["mini_w"] = json!(self.mini_win.0);
+        v["mini_h"] = json!(self.mini_win.1);
+        v["mini_pos"] = json!(self.mini_pos.map(|p| [p.0, p.1]));
+        v["mini_open"] = json!(self.mini_open);
         let pair = |r: &(f64, f64)| json!([r.0, r.1]);
         v["key_acc_targets"] = self.key_targets.iter().map(|(m, t)| (m.clone(), Value::Object(t.iter().map(|(k, r)| (k.to_string(), pair(r))).collect()))).collect::<serde_json::Map<_, _>>().into();
         v["skill_acc_targets"] = self.skill_targets.iter().map(|(k, r)| (k.clone(), pair(r))).collect::<serde_json::Map<_, _>>().into();

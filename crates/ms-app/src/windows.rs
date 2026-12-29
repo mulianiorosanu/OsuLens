@@ -557,6 +557,7 @@ impl App {
             self.request_save();
             ui.ctx().send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::WindowLevel(level(above)));
             ui.ctx().send_viewport_cmd_to(playlist_id(), ViewportCommand::WindowLevel(level(above)));
+            ui.ctx().send_viewport_cmd_to(mini_id(), ViewportCommand::WindowLevel(level(above)));
         }
         if theme::checkbox(ui, &mut self.s.black_bg, "Black background (colour key for streaming)").on_hover_text("The main window and the playlist show nothing but black between their cards: key black out in OBS and only the cards stay.").changed() {
             self.request_save();
@@ -852,7 +853,7 @@ impl App {
 
     /// The windows open now, besides the main one.
     pub fn open_windows(&self) -> Vec<ViewportId> {
-        let flags = [(self.s.recs_open, playlist_id()), (self.open.profile == Some(true), side_id("profile")), (self.open.menu, side_id("menu")), (self.open.history, side_id("history"))];
+        let flags = [(self.s.recs_open, playlist_id()), (self.s.mini_open, mini_id()), (self.open.profile == Some(true), side_id("profile")), (self.open.menu, side_id("menu")), (self.open.history, side_id("history"))];
         flags.into_iter().filter(|f| f.0).map(|f| f.1).collect()
     }
 
@@ -882,4 +883,8 @@ pub fn level(above: bool) -> egui::WindowLevel {
 
 pub fn playlist_id() -> ViewportId {
     ViewportId::from_hash_of("playlist")
+}
+
+pub fn mini_id() -> ViewportId {
+    ViewportId::from_hash_of("mini")
 }

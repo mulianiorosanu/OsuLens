@@ -127,7 +127,10 @@ impl Stable {
             let score = if gameplay != 0 { self.i32(gameplay + 0x38)? } else { 0 };
             if score != 0 {
                 bits = self.score_mods(score)?;
-                seen.hits = self.hits(score)?.0;
+                let (hits, counts) = self.hits(score)?;
+                seen.hits = hits;
+                seen.max_combo = self.p.i16(score + 0x68).map(i32::from).unwrap_or(0);
+                seen.accuracy = accuracy(&counts, bits & SCORE_V2 != 0);
             }
             self.length = self.p.f64(self.p.deref(audio)? + 4)?.round();
         }

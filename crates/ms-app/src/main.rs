@@ -7,7 +7,9 @@ mod dan_cache;
 mod dan_feedback;
 mod dan_icons;
 mod fmt;
+mod live_pp;
 mod mainview;
+mod miniview;
 mod playlist;
 mod public;
 mod resize;
@@ -155,6 +157,24 @@ fn playlist_window(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// One frame of the compact Mini HUD window.
+fn mini_window(app: &mut App, ui: &mut egui::Ui) {
+    theme::dark_frame(ui.ctx());
+    let size = ui.ctx().input(|i| i.content_rect().size());
+    theme::scaled(ui, app.mini_scale(size));
+    theme::backdrop(ui, &app.backdrop.layers(ui.ctx()), app.s.black_bg);
+    let m = theme::px(8.) as i8;
+    egui::CentralPanel::default()
+        .frame(egui::Frame::new().inner_margin(m))
+        .show(ui, |ui| app.mini_ui(ui));
+    let c = ui.ctx().clone();
+    app.track_mini(&c);
+    if c.input(|i| i.viewport().close_requested()) {
+        app.s.mini_open = false;
+        app.request_save();
+    }
+}
+
 impl eframe::App for Shell {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.app.is_none() && self.error.is_none() {
@@ -189,7 +209,7 @@ impl eframe::App for Shell {
             });
             return;
         };
-        let (playlist, sides) = {
+        let (playlist, mini, sides) = {
             let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
             let app = &mut *guard;
             let size = ctx.input(|i| i.content_rect().size());
@@ -217,12 +237,33 @@ impl eframe::App for Shell {
                 }
                 Some(b)
             };
+            let mini = if !app.s.mini_open {
+                app.mini_opened = None;
+                None
+            } else {
+                let ((w, h), at) = *app.mini_opened.get_or_insert((app.s.mini_win, app.s.mini_pos));
+                let mut b = ViewportBuilder::default()
+                    .with_title("OsuLens · Mini")
+                    .with_inner_size(theme::window_in(&ctx, [w, h]))
+                    .with_min_inner_size(theme::window_in(&ctx, [250., 124.]))
+                    .with_app_id("osulens");
+                if let Some(p) = at {
+                    b = b.with_position(p);
+                }
+                if app.s.keep_above {
+                    b = b.with_always_on_top();
+                }
+                Some(b)
+            };
             let sides = app.side_windows(&ctx);
             app.after_frame(&ctx);
-            (playlist, sides)
+            (playlist, mini, sides)
         };
         if let Some(b) = playlist {
             windows::deferred(&ctx, shared, windows::playlist_id(), b, playlist_window);
+        }
+        if let Some(b) = mini {
+            windows::deferred(&ctx, shared, windows::mini_id(), b, mini_window);
         }
         for (id, b, draw) in sides {
             windows::deferred(&ctx, shared, id, b, draw);

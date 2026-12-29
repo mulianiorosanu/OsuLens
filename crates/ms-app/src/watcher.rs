@@ -17,7 +17,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-const GAMEPLAY_FRAME: Duration = Duration::from_millis(300); // the clock needs 3 Hz
+const GAMEPLAY_FRAME: Duration = Duration::from_millis(150); // ~6.6 Hz for smooth live clock & PP reader
 const SELECT_FRAME: Duration = Duration::from_millis(30);
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -31,10 +31,30 @@ pub struct Obs {
     pub note: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct LivePlay {
+    pub in_play: bool, // true during active gameplay, false on results screen
+    pub geki: u32,
+    pub n300: u32,
+    pub katu: u32,
+    pub n100: u32,
+    pub n50: u32,
+    pub misses: u32,
+    pub max_combo: u32,
+    pub time_ms: f64,
+}
+
+impl LivePlay {
+    pub fn total_hits(&self) -> u32 {
+        self.geki + self.n300 + self.katu + self.n100 + self.n50 + self.misses
+    }
+}
+
 pub enum Event {
     Obs(Obs),
     Status(String),
     Progress(Option<f64>, bool), // playback ms while in gameplay; the game paused
+    LivePlay(Option<LivePlay>),  // live hit judgements & combo during gameplay / results screen
     Score { score: Value, path: PathBuf, fresh: bool, attempt: Option<Value> },
 }
 
@@ -56,6 +76,8 @@ pub struct Tracker {
     last: Option<Obs>,
     live: Option<f64>,
     last_live: Option<f64>,
+    live_play: Option<LivePlay>,
+    last_live_play: Option<LivePlay>,
     paused: bool,
     last_paused: bool,
     needs_import: bool,
@@ -71,7 +93,7 @@ fn file_is_supported(path: &Path) -> bool {
 
 impl Tracker {
     pub fn new(tx: Sender<Event>, q: Arc<Queue>, play: Arc<Mutex<Option<Value>>>) -> Tracker {
-        Tracker { tx, q, play, done: None, last_score: None, last: None, live: None, last_live: None, paused: false, last_paused: false, needs_import: false, disconnected: false, stable_root: None, stable_game: None, stable_files: HashMap::new() }
+        Tracker { tx, q, play, done: None, last_score: None, last: None, live: None, last_live: None, live_play: None, last_live_play: None, paused: false, last_paused: false, needs_import: false, disconnected: false, stable_root: None, stable_game: None, stable_files: HashMap::new() }
     }
 
     fn send(&self, e: Event) {
@@ -94,6 +116,10 @@ impl Tracker {
         if self.live != self.last_live || self.paused != self.last_paused {
             (self.last_live, self.last_paused) = (self.live, self.paused);
             self.send(Event::Progress(self.live, self.paused));
+        }
+        if self.live_play != self.last_live_play {
+            self.last_live_play = self.live_play.clone();
+            self.send(Event::LivePlay(self.live_play.clone()));
         }
     }
 
@@ -236,6 +262,7 @@ impl Tracker {
     pub fn frame(&mut self, d: &Value) -> Obs {
         (self.live, self.paused) = (None, false);
         if d.get("error").is_some_and(|e| !e.is_null()) || d.get("beatmap").is_none() {
+            self.live_play = None;
             return waiting();
         }
         // Support both osu!standard (0) and osu!mania (3). If the game/tosu leaves `mode` and `lastObject` at 0 (e.g. Wine),
@@ -249,10 +276,29 @@ impl Tracker {
             None
         };
         let supported = if unparsed { path.is_some() } else { reported };
-        let Some(state) = d["state"]["name"].as_str() else { return Obs { source: Some("game"), note: "unexpected tosu payload".into(), ..Obs::default() } };
+        let Some(state) = d["state"]["name"].as_str() else {
+            self.live_play = None;
+            return Obs { source: Some("game"), note: "unexpected tosu payload".into(), ..Obs::default() };
+        };
         self.track(&state.to_lowercase(), d, path.as_ref());
+        let parse_hits = |h: &Value, max_combo: u32, in_play: bool, time_ms: f64| LivePlay {
+            in_play,
+            geki: h["geki"].as_u64().unwrap_or(0) as u32,
+            n300: h["300"].as_u64().unwrap_or(0) as u32,
+            katu: h["katu"].as_u64().unwrap_or(0) as u32,
+            n100: h["100"].as_u64().unwrap_or(0) as u32,
+            n50: h["50"].as_u64().unwrap_or(0) as u32,
+            misses: h["0"].as_u64().unwrap_or(0) as u32,
+            max_combo,
+            time_ms,
+        };
         if state == "resultScreen" {
             self.note_score(d, path.as_ref());
+            let rs = &d["resultsScreen"];
+            let lp = parse_hits(&rs["hits"], rs["maxCombo"].as_u64().unwrap_or(0) as u32, false, f64::INFINITY);
+            if lp.total_hits() > 0 {
+                self.live_play = Some(lp);
+            }
             if let Some(last) = self.last.as_ref().filter(|o| o.source == Some("game")) {
                 return last.clone(); // a past score's mods are not the selection
             }
@@ -260,7 +306,16 @@ impl Tracker {
         let mods = &d["play"]["mods"];
         let (rate, note) = rate_from_mods(mods);
         if state.eq_ignore_ascii_case("play") {
-            self.live = d["beatmap"]["time"]["live"].as_f64();
+            let live_ms = d["beatmap"]["time"]["live"].as_f64();
+            self.live = live_ms;
+            self.live_play = Some(parse_hits(
+                &d["play"]["hits"],
+                d["play"]["maxCombo"].as_u64().unwrap_or(0) as u32,
+                true,
+                live_ms.unwrap_or(0.),
+            ));
+        } else if state != "resultScreen" {
+            self.live_play = None;
         }
         let list = mods.get("array").or(Some(mods)).and_then(Value::as_array).cloned();
         let note = if path.is_some() { note } else if supported { "selected map file not found".into() } else { "not an osu!standard or osu!mania map".into() };
@@ -344,6 +399,7 @@ pub fn run(mut t: Tracker, halt: Arc<AtomicBool>, client: impl Fn() -> String) {
     while !halt.load(Ordering::Relaxed) {
         let Some(d) = reader.poll(&client()) else {
             t.live = None;
+            t.live_play = None;
             let obs = tail.poll(&client(), &t.tx);
             t.observed(obs, false);
             std::thread::sleep(Duration::from_secs(1));
@@ -550,5 +606,26 @@ mod tests {
         t.observed(o, true);
         assert_eq!(drain(&q), ["import"]);
         assert_eq!(rx.try_iter().filter(|e| matches!(e, Event::Obs(_))).count(), 2);
+    }
+
+    #[test]
+    fn live_play_events_track_gameplay_hits_and_clear_on_menu() {
+        let (mut t, rx, _q) = tracker();
+        let c = chart();
+        let mut f = state("play", 2500., &c);
+        f["play"]["hits"] = json!({"geki": 42, "300": 8, "katu": 2, "100": 1, "50": 0, "0": 1});
+        f["play"]["maxCombo"] = json!(50);
+        let o = t.frame(&f);
+        t.observed(o, true);
+        let o2 = t.frame(&state("selectPlay", 0., &c));
+        t.observed(o2, true);
+        let lives: Vec<Option<LivePlay>> = rx
+            .try_iter()
+            .filter_map(|e| if let Event::LivePlay(lp) = e { Some(lp) } else { None })
+            .collect();
+        assert_eq!(lives.len(), 2);
+        let play = lives[0].as_ref().expect("live play during gameplay");
+        assert!(play.in_play && play.geki == 42 && play.n300 == 8 && play.misses == 1 && play.max_combo == 50);
+        assert!(lives[1].is_none(), "cleared upon leaving gameplay");
     }
 }

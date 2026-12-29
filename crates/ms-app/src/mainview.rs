@@ -602,16 +602,17 @@ impl App {
     pub fn main_ui(&mut self, ui: &mut Ui) {
         if !ui.ctx().egui_wants_keyboard_input() {
             let kb = &self.s.keys_bind;
-            let (k_down, k_up, k_reset, k_det, k_pl) = (
+            let (k_down, k_up, k_reset, k_det, k_pl, k_mini) = (
                 kb.key("rate_down"),
                 kb.key("rate_up"),
                 kb.key("rate_reset"),
                 kb.key("toggle_details"),
                 kb.key("toggle_playlist"),
+                kb.key("toggle_mini"),
             );
-            let (down, up, reset, det, pl) = ui.input(|i| {
+            let (down, up, reset, det, pl, mini) = ui.input(|i| {
                 let p = |opt: Option<egui::Key>| opt.is_some_and(|key| i.key_pressed(key));
-                (p(k_down), p(k_up), p(k_reset), p(k_det), p(k_pl))
+                (p(k_down), p(k_up), p(k_reset), p(k_det), p(k_pl), p(k_mini))
             });
             if down || up || reset {
                 let base = self.preview_rate.unwrap_or_else(|| self.obs.rate.filter(|r| *r != 0.).unwrap_or(1.));
@@ -634,6 +635,10 @@ impl App {
                 self.s.recs_open = !self.s.recs_open;
                 self.request_save();
             }
+            if mini {
+                self.s.mini_open = !self.s.mini_open;
+                self.request_save();
+            }
         }
         ui.spacing_mut().item_spacing.y = px(2.);
         ui.horizontal_wrapped(|ui| {
@@ -642,6 +647,10 @@ impl App {
             ui.spacing_mut().button_padding.x = px(5.);
             if ui.add(theme::Btn::new("☰ Playlist").selected(self.s.recs_open)).on_hover_text("Show or hide the playlist window (Next, Skip, Tracking, PP/NPS/Skills lists)").clicked() {
                 self.s.recs_open = !self.s.recs_open;
+                self.request_save();
+            }
+            if ui.add(theme::Btn::new("Mini").selected(self.s.mini_open)).on_hover_text("Show or hide the compact Mini HUD (big MSD, Reform ISOR dan, length, LN %, live PP)").clicked() {
+                self.s.mini_open = !self.s.mini_open;
                 self.request_save();
             }
             // Next to Playlist, not beside the NPS where it read as part of it (user 2026-11-02).

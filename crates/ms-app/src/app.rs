@@ -55,6 +55,7 @@ pub enum Msg {
     Watch(Event),
     Rec(Out),
     Analysed(viewer::Done),
+    LivePp(crate::live_pp::LivePpSnapshot),
     StdPlay(StdResult),
     StdScanEntry(Box<crate::std_playlist::StdPlaylistEntry>),
     StdScanDone(usize),
@@ -152,6 +153,7 @@ pub struct App {
     pub client_name: Arc<Mutex<String>>,
     pub db: Db,
     pub viewer: Arc<Viewer>,
+    pub live_pp_worker: Arc<crate::live_pp::LivePpWorker>,
     pub backdrop: crate::backdrop::Backdrop,
     pub card_bgs: crate::backdrop::CardBgs,
     pub obs: Obs,
@@ -160,6 +162,8 @@ pub struct App {
     pub generation: u64,
     pub requested: Option<(PathBuf, Option<SystemTime>, f64, String)>,
     pub live: Option<f64>,
+    pub live_play: Option<crate::watcher::LivePlay>,
+    pub live_pp: Option<crate::live_pp::LivePpSnapshot>,
     pub card: Option<Box<Card>>,
     pub card_note: Option<String>,
     pub views: HashMap<&'static str, View>,
@@ -179,6 +183,8 @@ pub struct App {
     pub blocker: Option<String>,
     pub foot: String,
     pub recs_opened: Option<((f32, f32), Option<(f32, f32)>)>,
+    pub mini_opened: Option<((f32, f32), Option<(f32, f32)>)>,
+    pub mini_need_h: f32, // last measured unscaled height needed by the Mini HUD card + margins
     pub open: Open,
     pub save_at: Option<Instant>,
     pub page: Option<std::path::PathBuf>, // where the overlay page went, in the player's own tosu
@@ -247,10 +253,10 @@ impl App {
         let mut std_pl = crate::std_playlist::StdPlaylist::load();
         std_pl.apply_prefs(&s.display.std);
         let mut app = App {
-            s, rx, list_open, mail, q, halt, play, busy, game, client_name: Arc::new(Mutex::new(client.clone())), viewer: Arc::default(), backdrop, card_bgs, db,
-            obs: Obs { note: "starting…".into(), ..Obs::default() }, shown: None, pending: None, generation: 0, requested: None, live: None, card: None, card_note: None,
+            s, rx, list_open, mail, q, halt, play, busy, game, client_name: Arc::new(Mutex::new(client.clone())), viewer: Arc::default(), live_pp_worker: Arc::default(), backdrop, card_bgs, db,
+            obs: Obs { note: "starting…".into(), ..Obs::default() }, shown: None, pending: None, generation: 0, requested: None, live: None, live_play: None, live_pp: None, card: None, card_note: None,
             views: MODES.into_iter().map(|m| (m, view())).collect(), stats: None, cleanup: Default::default(), stats_open: false, stats_wait: None, chips_open: HashSet::new(), revision: 0, selection_id: 0,
-            units, result: None, result_dan: None, status_text: String::new(), delivery: None, jobs: Vec::new(), blocker: None, foot: String::new(), recs_opened: None, open: Open::default(), save_at: None, page: None, tracking, debug,
+            units, result: None, result_dan: None, status_text: String::new(), delivery: None, jobs: Vec::new(), blocker: None, foot: String::new(), recs_opened: None, mini_opened: None, mini_need_h: 0., open: Open::default(), save_at: None, page: None, tracking, debug,
             web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., std_extra_h: 0., preview_rate: None, dan_filter: None, session_started: Instant::now(), session_plays: 0, session_best_ma: None, session_best_reform: None, show_ln_layer: false, show_jack_layer: false, last_timing: None, std_result: None, std_playlist: std_pl, std_history: crate::std_playlist::StdHistory::load(), game_mode_filter: GameModeFilter::Auto, clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
         };
         app.auto_keys(true);
@@ -273,6 +279,8 @@ impl App {
         let _ = spawn(crate::public::load, q.clone(), hooks, halt.clone(), db_path);
         let (v, m) = (app.viewer.clone(), mail.clone());
         std::thread::Builder::new().name("selected".into()).spawn(move || { let prm = standard_params(); v.run(&prm, |d| m.send(Msg::Analysed(d))); }).map_err(|e| e.to_string())?;
+        let (lw, m) = (app.live_pp_worker.clone(), mail.clone());
+        std::thread::Builder::new().name("live-pp".into()).spawn(move || lw.run(|snap| m.send(Msg::LivePp(snap)))).map_err(|e| e.to_string())?;
         let (m, stop) = (mail, halt);
         let (tx2, rx2) = channel();
         std::thread::spawn(move || for e in rx2 { m.send(Msg::Watch(e)); });
@@ -751,6 +759,26 @@ impl App {
         }
     }
 
+    /// Queue a live PP calculation for the currently selected map, rate, mods, and gameplay state.
+    pub fn request_live_pp(&mut self) {
+        let (path, rate, _) = self.effective();
+        let Some(path) = path else {
+            self.live_pp = None;
+            self.live_pp_worker.request(None);
+            return;
+        };
+        let (mods_bits, eff_rate, custom_rate) = crate::live_pp::resolve_mods_and_rate(self.obs.mods.as_deref(), rate);
+        let live = if self.preview_rate.is_some() { None } else { self.live_play.clone() };
+        self.live_pp_worker.request(Some(crate::live_pp::LivePpRequest {
+            path,
+            rate: eff_rate,
+            mods_bits,
+            custom_rate,
+            lazer: self.units.client != "stable",
+            live,
+        }));
+    }
+
     /// The selection's mods as the analysis takes them (`ms_calc::mods` tag): "" for the chart as written.
     fn mods(&self) -> String {
         self.obs.mods.as_ref().map_or_else(String::new, |m| {
@@ -771,10 +799,13 @@ impl App {
             self.generation += 1; // invalidate anything in flight
             self.requested = None;
             self.viewer.request(None);
+            self.live_pp_worker.request(None);
+            self.live_pp = None;
             (self.shown, self.pending) = (None, None);
             self.update_status();
             return;
         };
+        self.request_live_pp();
         if self.shown.as_ref().is_some_and(|s| (&s.path, s.rate, &s.mods) == (&path, rate, &mods)) {
             let md5 = path
                 .file_name()
@@ -974,6 +1005,11 @@ impl App {
             match m {
                 Msg::Rec(o) => self.on_rec(o),
                 Msg::Analysed(d) => self.on_analysed(d),
+                Msg::LivePp(snap) => {
+                    if self.obs.path.as_ref() == Some(&snap.path) {
+                        self.live_pp = Some(snap);
+                    }
+                }
                 Msg::StdPlay(res) => {
                     self.std_history.record(&res);
                     if self.std_result.as_ref().is_some_and(|cur| cur.path == res.path && cur.combo == res.combo && cur.n300 == res.n300 && cur.n_miss == res.n_miss) {
@@ -1026,6 +1062,10 @@ impl App {
                     // a paused game leaves the CPU to background analysis (user 2026-11-13)
                     self.busy.store(live.is_some() && !paused, Ordering::Relaxed);
                 }
+                Msg::Watch(Event::LivePlay(lp)) => {
+                    self.live_play = lp;
+                    self.request_live_pp();
+                }
             }
         }
         self.auto_keys(false);
@@ -1048,6 +1088,7 @@ impl App {
         self.std_playlist.scan_cancel.store(true, Ordering::Relaxed);
         crate::dan_cache::cancel_scan();
         self.viewer.stop();
+        self.live_pp_worker.stop();
         self.web_pause();
         crate::dan_cache::flush();
     }

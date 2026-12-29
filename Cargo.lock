@@ -4951,6 +4951,7 @@ dependencies = [
  "ms-osumem",
  "ms-rec",
  "ms-std",
+ "rosu-pp",
  "rusqlite",
  "serde",
  "serde_json",

@@ -15,6 +15,7 @@ ms-model = { path = "../ms-model" }
 ms-osumem = { path = "../ms-osumem" }
 ms-rec = { path = "../ms-rec" }
 ms-std = { path = "../ms-std" }
+rosu-pp = "4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 md5 = "0.7"

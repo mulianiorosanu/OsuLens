@@ -316,6 +316,8 @@ impl Lazer {
             // Empty for a moment after the player loads (the old tosu feed showed nomod there): the selection still holds.
             seen.mods = Some(self.score_mods(info)?).filter(|m| m["array"].as_array().is_some_and(|a| !a.is_empty())).unwrap_or(seen.mods);
             seen.hits = self.hits(info)?;
+            seen.max_combo = self.off("osu.Game.Scoring.ScoreInfo", "<MaxCombo>k__BackingField").and_then(|o| self.p.i32(info + o)).unwrap_or(0);
+            seen.accuracy = self.off("osu.Game.Scoring.ScoreInfo", "<Accuracy>k__BackingField").and_then(|o| self.p.f64(info + o)).map(|a| a * 100.).unwrap_or(0.);
             seen.replay = false; // a replay's result names its player, which the watcher compares
             let track = self.at(self.at(clock, "osu.Game.Beatmaps.FramedBeatmapClock", "decoupledTrack")?, "osu.Framework.Timing.DecouplingFramedClock", "<Source>k__BackingField")?;
             seen.length = self.p.f64(track + self.off("osu.Framework.Audio.Track.Track", "length")?)?.round();

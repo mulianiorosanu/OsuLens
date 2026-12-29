@@ -636,7 +636,7 @@ fn every_character_in_the_window_is_in_the_embedded_fonts() {
     let ctx = egui::Context::default();
     crate::theme::apply(&ctx);
     ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
-    let sources = [include_str!("mainview.rs"), include_str!("playlist.rs"), include_str!("windows.rs"), include_str!("fmt.rs"), include_str!("app.rs"), include_str!("statsview.rs")];
+    let sources = [include_str!("mainview.rs"), include_str!("miniview.rs"), include_str!("playlist.rs"), include_str!("windows.rs"), include_str!("fmt.rs"), include_str!("app.rs"), include_str!("statsview.rs")];
     let font = egui::FontId::proportional(crate::theme::body());
     let missing: std::collections::BTreeSet<char> = sources.iter().flat_map(|s| s.chars()).filter(|c| !c.is_ascii()).filter(|&c| !ctx.fonts_mut(|f| f.has_glyph(&font, c))).collect();
     assert!(missing.is_empty(), "{missing:?}");
@@ -1150,4 +1150,240 @@ fn taking_off_a_trees_keymodes_drops_its_picks() {
     a.set_skills(vec!["4k:stream".into(), format!("wide:{}", ms_model::skills::INVERT_MOD)]);
     a.set_keys("skills", vec![4]);
     assert_eq!(a.s.practice, vec!["4k:stream".to_string()]);
+}
+
+fn mock_analysis_4k(path: PathBuf, ln_route: &'static str, ln_notes: f64) -> Arc<Analysis> {
+    let report = ms_dan::DanReport {
+        sunny_sr: 6.45,
+        pbar_max: 0.0,
+        jbar_max: 0.0,
+        xbar_max: 0.0,
+        abar_mean: 0.0,
+        choke_10s_nps: 24.5,
+        bpm: 180.0,
+        drain_s: 120.0,
+        notes: 1000,
+        ln_ratio: ln_notes / 1000.0,
+        ln_route,
+        family: "speed".into(),
+        family_confidence: 0.85,
+        family_scores: Vec::new(),
+        tech_subtype: "generic".into(),
+        msd: Some(ms_dan::MsdScores {
+            overall: 26.42,
+            stream: 25.1,
+            jumpstream: 27.3,
+            handstream: 24.0,
+            stamina: 23.8,
+            jackspeed: 21.5,
+            chordjack: 20.1,
+            technical: 22.4,
+        }),
+        reform_isor: Some(ms_dan::ReformEstimate {
+            engine: "isor",
+            dp: 11.65,
+            label: "Alpha".into(),
+            short: "Alpha".into(),
+            sublevel: "Mid-High".into(),
+            confidence: 0.9,
+            ruler_used: "speed".into(),
+            beyond: false,
+            corrections: Vec::new(),
+            detail: String::new(),
+        }),
+        reform_legacy: None,
+        reform_minacalc: None,
+        celestial_isor: None,
+        celestial_legacy: None,
+        signicial: None,
+        shoegazer: None,
+        ln_course: Some(ms_dan::LnCourseEstimate {
+            stage_key: "8th".into(),
+            label: "8th Dan".into(),
+            short: "8".into(),
+            dp: 8.4,
+            confidence: 0.8,
+            ln_family: "allround".into(),
+            ln_family_label: "All-round LN".into(),
+            beyond: false,
+        }),
+        recognized_skillsets: Vec::new(),
+        engine_notes: Vec::new(),
+    };
+    Arc::new(Analysis {
+        path,
+        rate: 1.0,
+        mods: String::new(),
+        keys: 4,
+        title: "Galaxy Collapse".into(),
+        artist: "Kurokotei".into(),
+        version: "4K Insane".into(),
+        creator: "Mapper".into(),
+        overall: 6.2,
+        press: 5.9,
+        notes: 1000,
+        ln_notes,
+        nps: Some(20.0),
+        span: Some((1000.0, 121_000.0)),
+        timeline: vec![5.0, 6.0],
+        entries: Vec::new(),
+        tags: Vec::new(),
+        also: Vec::new(),
+        bars: Vec::new(),
+        peak_nps: None,
+        bid: Some(12345),
+        names: Vec::new(),
+        tech: Vec::new(),
+        dan_vibro: Default::default(),
+        dan_mix: Vec::new(),
+        o2jam: None,
+        dan_course: false,
+        course: None,
+        osu_stars: Some(6.45),
+        std_report: None,
+        dan_report: Some(report),
+        dan_7k: None,
+        ln_curve: Vec::new(),
+        jack_curve: Vec::new(),
+    })
+}
+
+#[test]
+fn mini_window_shows_msd_length_reform_isor_title_diff_ln_and_live_pp() {
+    let ctx = egui::Context::default();
+    let mut a = app(prefs(), &ctx);
+    let path = PathBuf::from("test_ln.osu");
+    a.obs.path = Some(path.clone());
+    a.shown = Some(Selected { path: path.clone(), rate: 1.0, mods: String::new(), result: Ok(mock_analysis_4k(path.clone(), "ln", 420.0)) });
+    a.live_pp = Some(crate::live_pp::LivePpSnapshot {
+        path: path.clone(),
+        rate: 1.0,
+        mods_bits: 0,
+        lazer: true,
+        is_mania: true,
+        stars: 6.45,
+        ss_pp: 512.0,
+        pp_98: 440.0,
+        pp_95: 325.0,
+        live_pp: None,
+        if_fc_pp: None,
+        live_acc: None,
+        in_play: false,
+        hits: None,
+    });
+    let mut h = Harness::builder().with_size(egui::vec2(380., 196.)).allow_missing_glyphs().with_context_setup(crate::theme::apply).build_ui_state(|ui, a: &mut App| a.mini_ui(ui), a);
+    h.step();
+    h.get_by_label("Galaxy Collapse");
+    h.get_by_label("[4K Insane]");
+    h.get_by_label("26.42 MSD");
+    h.get_by_label("Alpha (Mid-High)");
+    h.get_by_label("2:00");
+    h.get_by_label("LN 42%");
+    h.get_by_label("LN 8th Dan");
+    h.get_by_label("512 pp");
+
+    // Transition into live gameplay: live PP & LIVE indicator appear
+    let lp = crate::watcher::LivePlay { in_play: true, geki: 400, n300: 80, katu: 15, n100: 5, n50: 0, misses: 2, max_combo: 250, time_ms: 61_000.0 };
+    h.state_mut().live = Some(61_000.0);
+    h.state_mut().live_pp = Some(crate::live_pp::LivePpSnapshot {
+        path,
+        rate: 1.0,
+        mods_bits: 0,
+        lazer: true,
+        is_mania: true,
+        stars: 6.45,
+        ss_pp: 512.0,
+        pp_98: 440.0,
+        pp_95: 325.0,
+        live_pp: Some(384.2),
+        if_fc_pp: Some(465.0),
+        live_acc: Some(97.82),
+        in_play: true,
+        hits: Some(lp),
+    });
+    h.step();
+    h.get_by_label("LIVE");
+    h.get_by_label("384 pp");
+    h.get_by_label("97.82%");
+    h.get_by_label("→ 465pp · 2x");
+    h.get_by_label("1:00 / 2:00");
+}
+
+#[test]
+fn mini_window_auto_scales_so_text_never_clips_at_small_sizes() {
+    for (w, ht) in [(260., 130.), (356., 162.), (376., 190.)] {
+        let ctx = egui::Context::default();
+        let mut a = app(prefs(), &ctx);
+        let path = PathBuf::from("clip_check.osu");
+        a.obs.path = Some(path.clone());
+        a.shown = Some(Selected { path: path.clone(), rate: 1.0, mods: String::new(), result: Ok(mock_analysis_4k(path.clone(), "ln", 420.0)) });
+        a.live_pp = Some(crate::live_pp::LivePpSnapshot {
+            path,
+            rate: 1.0,
+            mods_bits: 0,
+            lazer: true,
+            is_mania: true,
+            stars: 6.45,
+            ss_pp: 512.0,
+            pp_98: 440.0,
+            pp_95: 325.0,
+            live_pp: None,
+            if_fc_pp: None,
+            live_acc: None,
+            in_play: false,
+            hits: None,
+        });
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(w, ht))
+            .allow_missing_glyphs()
+            .with_context_setup(crate::theme::apply)
+            .build_ui_state(
+                |ui, a: &mut App| {
+                    let size = ui.ctx().input(|i| i.content_rect().size());
+                    crate::theme::scaled(ui, a.mini_scale(size));
+                    let m = crate::theme::px(8.) as i8;
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().inner_margin(m))
+                        .show(ui, |ui| a.mini_ui(ui));
+                },
+                a,
+            );
+        h.run_steps(4);
+        for lbl in ["Galaxy Collapse", "[4K Insane]", "26.42 MSD", "512 pp", "Alpha (Mid-High)", "2:00", "LN 42%", "LN 8th Dan"] {
+            let r = h.get_by_label(lbl).rect();
+            assert!(
+                r.right() <= w + 0.5 && r.bottom() <= ht + 0.5,
+                "{lbl} clipped out of {w}×{ht} window: {r:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn mini_window_hides_ln_dan_when_reference() {
+    let ctx = egui::Context::default();
+    let mut a = app(prefs(), &ctx);
+    let path = PathBuf::from("test_rice.osu");
+    a.obs.path = Some(path.clone());
+    a.shown = Some(Selected { path: path.clone(), rate: 1.0, mods: String::new(), result: Ok(mock_analysis_4k(path, "rice", 60.0)) });
+    let mut h = Harness::builder().with_size(egui::vec2(360., 170.)).allow_missing_glyphs().with_context_setup(crate::theme::apply).build_ui_state(|ui, a: &mut App| a.mini_ui(ui), a);
+    h.step();
+    h.get_by_label("LN 6%");
+    assert!(h.query_by_label_contains("8th Dan").is_none(), "reference LN dan must be hidden");
+}
+
+#[test]
+fn mini_window_button_and_settings_round_trip() {
+    let ctx = egui::Context::default();
+    let a = app(prefs(), &ctx);
+    let mut h = Harness::builder().with_size(egui::vec2(440., 260.)).allow_missing_glyphs().with_context_setup(crate::theme::apply).build_ui_state(|ui, a: &mut App| a.main_ui(ui), a);
+    h.step();
+    assert!(!h.state().s.mini_open);
+    h.get_by_label("Mini").click();
+    h.step();
+    assert!(h.state().s.mini_open);
+    let saved = h.state().s.to_json();
+    let loaded = Settings::from_json(&saved);
+    assert!(loaded.mini_open);
+    assert_eq!(loaded.mini_win, h.state().s.mini_win);
 }
