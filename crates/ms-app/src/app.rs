@@ -767,8 +767,10 @@ impl App {
             self.live_pp_worker.request(None);
             return;
         };
-        let (mods_bits, eff_rate, custom_rate) = crate::live_pp::resolve_mods_and_rate(self.obs.mods.as_deref(), rate);
         let live = if self.preview_rate.is_some() { None } else { self.live_play.clone() };
+        let use_mods = live.as_ref().and_then(|l| l.result_mods.as_deref()).or(self.obs.mods.as_deref());
+        let use_rate = live.as_ref().and_then(|l| l.result_rate).unwrap_or(rate);
+        let (mods_bits, eff_rate, custom_rate) = crate::live_pp::resolve_mods_and_rate(use_mods, use_rate);
         self.live_pp_worker.request(Some(crate::live_pp::LivePpRequest {
             path,
             rate: eff_rate,

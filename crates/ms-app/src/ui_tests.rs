@@ -1284,10 +1284,10 @@ fn mini_window_shows_msd_length_reform_isor_title_diff_ln_and_live_pp() {
     h.get_by_label("512 pp");
 
     // Transition into live gameplay: live PP & LIVE indicator appear
-    let lp = crate::watcher::LivePlay { in_play: true, geki: 400, n300: 80, katu: 15, n100: 5, n50: 0, misses: 2, max_combo: 250, time_ms: 61_000.0 };
+    let lp = crate::watcher::LivePlay { in_play: true, geki: 400, n300: 80, katu: 15, n100: 5, n50: 0, misses: 2, max_combo: 250, time_ms: 61_000.0, ..Default::default() };
     h.state_mut().live = Some(61_000.0);
     h.state_mut().live_pp = Some(crate::live_pp::LivePpSnapshot {
-        path,
+        path: path.clone(),
         rate: 1.0,
         mods_bits: 0,
         lazer: true,
@@ -1308,6 +1308,32 @@ fn mini_window_shows_msd_length_reform_isor_title_diff_ln_and_live_pp() {
     h.get_by_label("97.82%");
     h.get_by_label("→ 465pp · 2x");
     h.get_by_label("1:00 / 2:00");
+
+    // Transition onto the results screen: PLAY badge, final PP, AND estimated play dan appear
+    let res_lp = crate::watcher::LivePlay { in_play: false, geki: 820, n300: 150, katu: 20, n100: 8, n50: 0, misses: 2, max_combo: 600, time_ms: f64::INFINITY, ..Default::default() };
+    h.state_mut().live = None;
+    h.state_mut().live_pp = Some(crate::live_pp::LivePpSnapshot {
+        path,
+        rate: 1.0,
+        mods_bits: 0,
+        lazer: true,
+        is_mania: true,
+        stars: 6.45,
+        ss_pp: 512.0,
+        pp_98: 440.0,
+        pp_95: 325.0,
+        live_pp: Some(462.0),
+        if_fc_pp: Some(462.0),
+        live_acc: Some(98.40),
+        in_play: false,
+        hits: Some(res_lp),
+    });
+    h.step();
+    h.get_by_label("PLAY");
+    h.get_by_label("462 pp");
+    h.get_by_label("98.40%");
+    let (expected_play_dan, _, _) = ms_dan::reform_for_acc(11.65, 0.9840);
+    h.get_by_label(&format!("≈ {expected_play_dan}"));
 }
 
 #[test]

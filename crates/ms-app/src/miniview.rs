@@ -401,6 +401,19 @@ pub fn ln_dan_if_not_reference(r: &ms_dan::DanReport) -> Option<(String, String)
     Some((text, tip))
 }
 
+/// Estimate the Reform dan performed on a 4K play given its accuracy (`0..=100%`),
+/// anchored at the 96% pass threshold via `ms_dan::reform_for_acc`.
+pub fn play_dan_for_acc(a: &Analysis, acc_pct: f64) -> Option<(String, String)> {
+    let r = a.dan_report.as_ref()?;
+    let base = r.reform_isor.as_ref().or(r.reform_legacy.as_ref())?;
+    let (label, _short, eff_dp) = ms_dan::reform_for_acc(base.dp, (acc_pct / 100.0).clamp(0.0, 1.0));
+    let tip = format!(
+        "Estimated play dan at {acc_pct:.2}%: {label} (DP {eff_dp:.2})\nMap base: {} · {} (DP {:.2})",
+        base.label, base.sublevel, base.dp
+    );
+    Some((format!("≈ {label}"), tip))
+}
+
 fn msd_tooltip(m: &ms_dan::MsdScores) -> String {
     format!(
         "MinaCalc MSD: {:.2}\n\
@@ -624,7 +637,7 @@ impl App {
         }
     }
 
-    fn mini_pp_block(&self, ui: &mut Ui, snap: Option<&LivePpSnapshot>) {
+    fn mini_pp_block(&self, ui: &mut Ui, snap: Option<&LivePpSnapshot>, analysis: Option<&Analysis>) {
         // Right-aligned column; big numbers come from `stylized_hero` (always left-to-right "230 pp"),
         // and eyebrow rows place their right-most element first under `right_to_left`.
         ui.with_layout(Layout::top_down(Align::Max), |ui| {
@@ -676,13 +689,30 @@ impl App {
                 .on_hover_text(&tip);
 
                 let misses = snap.hits.as_ref().map_or(0, |h| h.misses);
-                let sub = match (snap.in_play, snap.if_fc_pp) {
-                    (true, Some(proj)) if misses > 0 => format!("→ {proj:.0}pp · {misses}x"),
-                    (true, Some(proj)) => format!("→ {proj:.0}pp · FC"),
-                    _ => format!("SS {:.0}pp", snap.ss_pp),
+                let play_dan = if !snap.in_play {
+                    analysis.zip(snap.live_acc).and_then(|(a, acc)| play_dan_for_acc(a, acc))
+                } else {
+                    None
                 };
-                ui.add(egui::Label::new(RichText::new(sub).size(theme::small()).color(DIM)).truncate())
-                    .on_hover_text(&tip);
+                if let Some((dan_txt, dan_tip)) = play_dan {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(dan_txt)
+                                .font(FontId::new(theme::small(), FontFamily::Name("bold".into())))
+                                .color(CONVERT),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(format!("{dan_tip}\n\n{tip}"));
+                } else {
+                    let sub = match (snap.in_play, snap.if_fc_pp) {
+                        (true, Some(proj)) if misses > 0 => format!("→ {proj:.0}pp · {misses}x"),
+                        (true, Some(proj)) => format!("→ {proj:.0}pp · FC"),
+                        _ => format!("SS {:.0}pp", snap.ss_pp),
+                    };
+                    ui.add(egui::Label::new(RichText::new(sub).size(theme::small()).color(DIM)).truncate())
+                        .on_hover_text(&tip);
+                }
             } else {
                 let stops = [ACCENT, Color32::from_rgb(0x7c, 0xb8, 0xff)];
                 // Visually reads: "[SS]  MAP PP" flush against the right edge
@@ -886,7 +916,7 @@ impl App {
                     });
                     let right_w = ui.available_width().max(px(72.0));
                     ui.allocate_ui(Vec2::new(right_w, 0.0), |ui| {
-                        self.mini_pp_block(ui, active_pp.as_ref());
+                        self.mini_pp_block(ui, active_pp.as_ref(), Some(a));
                     });
                 });
 
@@ -992,7 +1022,7 @@ impl App {
                     });
                     let right_w = ui.available_width().max(px(72.0));
                     ui.allocate_ui(Vec2::new(right_w, 0.0), |ui| {
-                        self.mini_pp_block(ui, active_pp.as_ref());
+                        self.mini_pp_block(ui, active_pp.as_ref(), None);
                     });
                 });
 

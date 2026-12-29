@@ -42,6 +42,8 @@ pub struct LivePlay {
     pub misses: u32,
     pub max_combo: u32,
     pub time_ms: f64,
+    pub result_mods: Option<Vec<Value>>,
+    pub result_rate: Option<f64>,
 }
 
 impl LivePlay {
@@ -291,12 +293,17 @@ impl Tracker {
             misses: h["0"].as_u64().unwrap_or(0) as u32,
             max_combo,
             time_ms,
+            result_mods: None,
+            result_rate: None,
         };
         if state == "resultScreen" {
             self.note_score(d, path.as_ref());
             let rs = &d["resultsScreen"];
-            let lp = parse_hits(&rs["hits"], rs["maxCombo"].as_u64().unwrap_or(0) as u32, false, f64::INFINITY);
+            let mut lp = parse_hits(&rs["hits"], rs["maxCombo"].as_u64().unwrap_or(0) as u32, false, f64::INFINITY);
             if lp.total_hits() > 0 {
+                let rm = &rs["mods"];
+                lp.result_mods = rm.get("array").or(Some(rm)).and_then(Value::as_array).cloned();
+                lp.result_rate = rate_from_mods(rm).0;
                 self.live_play = Some(lp);
             }
             if let Some(last) = self.last.as_ref().filter(|o| o.source == Some("game")) {
