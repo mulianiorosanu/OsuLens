@@ -348,7 +348,12 @@ pub struct Variant {
     pub var: &'static str,
     pub f: Arc<Feats>,
     pub md5: String,
+    pub sha: Option<String>,
     pub file: String,
+    pub artist: Option<String>,
+    pub song: Option<String>,
+    pub version: Option<String>,
+    pub creator: Option<String>,
     pub set: i64,
     pub approved: i64,
     pub stars: f64,
@@ -386,7 +391,7 @@ pub fn candidates(public: &Public, installed: &HashMap<String, Arc<Inst>>, keys:
                 continue;
             }
             let Ok(f) = Feats::of(&d, c) else { continue };
-            out.push(Variant { bid, rate, var, md5: meta.md5.clone(), file: meta.file.clone(), set: meta.set, approved, stars, length: f.length / 1000. / rate,
+            out.push(Variant { bid, rate, var, md5: meta.md5.clone(), sha: None, file: meta.file.clone(), artist: None, song: None, version: None, creator: None, set: meta.set, approved, stars, length: f.length / 1000. / rate,
                                scale: pp_scale(stars, d.f("hits")), skill: top_skill(&f, c), identity: format!("md5:{}", meta.md5), f: Arc::new(f) });
         }
     }
@@ -419,7 +424,7 @@ pub fn newer_ranked(db: &Db, source: &mut crate::evidence::FeatureSource, instal
             }
             let Ok(f) = Feats::of(&d, c) else { continue };
             let md5 = inst.md5.clone().unwrap_or_default();
-            out.push(Variant { bid: inst.beatmap_id.unwrap_or(0), rate, var, identity: format!("md5:{md5}"), md5, file: inst.name(), set: inst.set_id.unwrap_or(0), approved: inst.status.unwrap_or(0),
+            out.push(Variant { bid: inst.beatmap_id.unwrap_or(0), rate, var, identity: format!("md5:{md5}"), md5, sha: Some(inst.sha256.clone()), file: inst.name(), artist: Some(inst.artist.clone()), song: Some(inst.title.clone()), version: Some(inst.version.clone()), creator: inst.creator.clone(), set: inst.set_id.unwrap_or(0), approved: inst.status.unwrap_or(0),
                                stars, length: f.length / 1000. / rate, scale: pp_scale(stars, d.f("hits")), skill: top_skill(&f, c), f: Arc::new(f) });
         }
     }
@@ -435,7 +440,7 @@ pub fn newer_ranked(db: &Db, source: &mut crate::evidence::FeatureSource, instal
                 let Some(Val::Dict(d)) = web.feature(i, rate) else { continue };
                 let Some(stars) = d.get("stars").filter(|v| !v.is_none()).map(Val::f) else { continue };
                 let Ok(f) = Feats::of(&d, c) else { continue };
-                out.push(Variant { bid: m.bid, rate, var, identity: format!("md5:{}", m.file_md5), md5: m.file_md5.clone(), file: format!("{} - {} [{}]", m.artist, m.title, m.version), set: m.set_id,
+                out.push(Variant { bid: m.bid, rate, var, identity: format!("md5:{}", m.file_md5), md5: m.file_md5.clone(), sha: Some(m.sha.clone()), file: format!("{} - {} [{}]", m.artist, m.title, m.version), artist: Some(m.artist.clone()), song: Some(m.title.clone()), version: Some(m.version.clone()), creator: Some(m.creator.clone()), set: m.set_id,
                                    approved: m.status.unwrap_or(0), stars, length: f.length / 1000. / rate, scale: pp_scale(stars, d.f("hits")), skill: top_skill(&f, c), f: Arc::new(f) });
             }
         }
@@ -598,10 +603,12 @@ pub fn score(variants: &[Variant], s: &Scoring<'_>, threads: usize, per_note: &m
     for i in order {
         let (v, r) = (&variants[i], at(i));
         let inst = s.installed.get(&v.md5);
+        let sha = inst.map(|i| i.sha256.clone()).or_else(|| v.sha.clone());
+        let set_id = (v.set > 0 && sha.is_some()).then_some(v.set);
         out.push(Pick {
-            mode: "pp".into(), bid: Some(v.bid), rate: v.rate, var: v.var.to_string(), keys: v.f.keys, title: v.file.clone(), sha: inst.map(|i| i.sha256.clone()),
+            mode: "pp".into(), bid: Some(v.bid), rate: v.rate, var: v.var.to_string(), keys: v.f.keys, title: v.file.clone(), sha, set_id,
             online_match: inst.is_none_or(|i| i.online_md5.as_deref() == Some(&v.md5) || s.public.map_info(v.bid).is_some_and(|m| m.md5 == v.md5)),
-            artist: inst.map(|i| i.artist.clone()), song: inst.map(|i| i.title.clone()), version: inst.map(|i| i.version.clone()), creator: inst.and_then(|i| i.creator.clone()),
+            artist: inst.map(|i| i.artist.clone()).or_else(|| v.artist.clone()), song: inst.map(|i| i.title.clone()).or_else(|| v.song.clone()), version: inst.map(|i| i.version.clone()).or_else(|| v.version.clone()), creator: inst.and_then(|i| i.creator.clone()).or_else(|| v.creator.clone()),
             md5: Some(v.md5.clone()), ranked: RANKED_STATUS.contains(&v.approved), gain: Some(r.gain), p_up: Some(r.p_up), best: (r.best != 0.).then_some(r.best),
             pp_lo: Some(r.pp[16]), pp_hi: Some(r.pp[4]), // outcomes run best → worst
             best_rank: s.ranks.get(&v.bid).copied().unwrap_or(100000), pp_mid: Some(r.central),

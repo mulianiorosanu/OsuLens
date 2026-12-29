@@ -15,13 +15,13 @@ pub fn same_map(p: &Pick, sha: Option<&str>, md5: Option<&str>, bid: Option<i64>
     (sha.is_some() && (sha == p.sha.as_deref() || sha == p.invert_of.as_deref())) || (md5.is_some() && md5 == p.md5.as_deref()) || (bid.is_some_and(|b| b > 0) && bid == p.bid)
 }
 
-fn field(name: &str, value: &str) -> String {
+fn field_with(name: &str, value: &str, allow_exact: bool) -> String {
     // lazer (FilterQueryParser, FilterCriteria): a quoted value ends at the next `"` (no escape); `"x"!` must equal the
     // whole field; `"x"` matches `(^|\b)x($|\b)`, so a part cut at a quote is trimmed to word characters at both ends
     // (user 2026-11-14: title `Lowermost revolt ("Jeremiad" Long ver.)` searched as `Lowermost revolt (`, never found).
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let parts: Vec<&str> = value.split(['"', '\r', '\n', '\t']).collect();
-    let exact = parts.len() == 1 && !value.is_empty() && value.trim() == value;
+    let exact = allow_exact && parts.len() == 1 && !value.is_empty() && value.trim() == value;
     let part = if exact { value } else { parts.iter().map(|f| f.trim_matches(|c: char| !word(c))).max_by_key(|f| f.chars().count()).unwrap_or("") };
     if part.is_empty() {
         return String::new();
@@ -29,23 +29,71 @@ fn field(name: &str, value: &str) -> String {
     format!("{name}=\"{part}\"{}", if exact { "!" } else { "" })
 }
 
+#[cfg(test)]
+fn field(name: &str, value: &str) -> String {
+    field_with(name, value, true)
+}
+
+/// Fallback when a Pick only carries a combined display/file name (`"Artist - Title [Version]"` or
+/// `"Artist - Title (Creator) [Version].osu"`). Returns `(artist, title, version, from_filename)`.
+fn parse_title_parts(raw: &str) -> (String, String, String, bool) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return (String::new(), String::new(), String::new(), false);
+    }
+    let from_filename = trimmed.len() > 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".osu");
+    let mut head = if from_filename { trimmed[..trimmed.len() - 4].trim_end() } else { trimmed };
+    let mut version = String::new();
+    if head.ends_with(']') {
+        if let Some(i) = head.rfind(" [") {
+            version = head[i + 2..head.len() - 1].trim().to_string();
+            head = head[..i].trim_end();
+        }
+    }
+    if from_filename && head.ends_with(')') {
+        if let Some(i) = head.rfind(" (") {
+            head = head[..i].trim_end();
+        }
+    }
+    let (artist, title) = match head.split_once(" - ") {
+        Some((a, t)) => (a.trim().to_string(), t.trim().to_string()),
+        None => (String::new(), head.trim().to_string()),
+    };
+    (artist, title, version, from_filename)
+}
+
 /// Search the local difficulty; intended playback rate is deliberately absent.
 pub fn song_search(p: &Pick, client: &str) -> String {
-    let (artist, title, version) = (p.artist.as_deref().unwrap_or(""), p.song.as_deref().unwrap_or(""), p.version.as_deref().unwrap_or(""));
+    let (mut artist, mut title, mut version) = (
+        p.artist.as_deref().unwrap_or("").to_string(),
+        p.song.as_deref().unwrap_or("").to_string(),
+        p.version.as_deref().unwrap_or("").to_string(),
+    );
+    let mut allow_exact = true;
+    if artist.trim().is_empty() && title.trim().is_empty() && version.trim().is_empty() {
+        let (a, t, v, from_file) = parse_title_parts(&p.title);
+        (artist, title, version) = (a, t, v);
+        allow_exact = !from_file;
+    }
     if client == "stable" {
         // stable has no quoted field values: its words match artist/title/difficulty/creator/tags, keys= filters
         // (osu! wiki, Beatmap search)
         let words = format!("{artist} {title} {version}").replace(['"', '=', '<', '>', '!'], " ");
         let query = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        let query = if query.is_empty() { p.title.trim().to_string() } else { query };
         return if query.is_empty() { query } else if p.keys != 0 { format!("{query} keys={}", p.keys) } else { query };
     }
     // No creator: a renamed mapper's website name isn't the one in the file lazer imported.
-    let fields = [field("artist", artist), field("title", title), field("diff", version)];
+    let fields = [field_with("artist", &artist, allow_exact), field_with("title", &title, allow_exact), field_with("diff", &version, allow_exact)];
     let query = fields.iter().filter(|f| !f.is_empty()).cloned().collect::<Vec<_>>().join(" ");
     if !query.is_empty() {
         return if p.keys != 0 { format!("{query} cs={}", p.keys) } else { query };
     }
-    p.bid.filter(|&b| b > 0).map_or_else(|| p.title.trim().to_string(), |b| b.to_string())
+    let fallback = p.title.trim();
+    if !fallback.is_empty() {
+        return fallback.to_string();
+    }
+    p.bid.filter(|&b| b > 0).map_or_else(String::new, |b| b.to_string())
 }
 
 /// The tosu the player runs themselves (Windows: its in-game overlay is Windows only).
@@ -313,5 +361,16 @@ mod tests {
         assert_eq!(song_search(&p, "lazer"), "artist=\"A=B\"! title=\"T!\"! diff=\"V\"! cs=7");
         // submitted maps too (user 2026-11-15: no beatmap id search)
         assert_eq!(song_search(&Pick { bid: Some(42), ..p }, "lazer"), "artist=\"A=B\"! title=\"T!\"! diff=\"V\"! cs=7");
+    }
+
+    #[test]
+    fn song_search_parses_title_when_split_metadata_is_missing() {
+        let pp_web = Pick { bid: Some(999), title: "Camellia - GHOST [4K Insane]".into(), keys: 4, ..Pick::default() };
+        assert_eq!(song_search(&pp_web, "lazer"), "artist=\"Camellia\"! title=\"GHOST\"! diff=\"4K Insane\"! cs=4");
+        assert_eq!(song_search(&pp_web, "stable"), "Camellia GHOST 4K Insane keys=4");
+
+        let from_file = Pick { bid: Some(999), title: "Camellia - GHOST (TV Size) (Mapper) [4K].osu".into(), keys: 4, ..Pick::default() };
+        assert_eq!(song_search(&from_file, "lazer"), "artist=\"Camellia\" title=\"GHOST (TV Size\" diff=\"4K\" cs=4");
+        assert_eq!(song_search(&from_file, "stable"), "Camellia GHOST (TV Size) 4K keys=4");
     }
 }

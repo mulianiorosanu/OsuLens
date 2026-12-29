@@ -2502,7 +2502,28 @@ impl Worker {
                 (self.h.emit)(Out::Copy { text: crate::navigation::song_search(&pick, &self.shown.client), msg: format!("Ready: {first}") });
             }
             None if current => {
-                let c = Box::new(pick.imported());
+                let mut c = Box::new(pick.imported());
+                // Match the exact [Metadata] osu!lazer imported into its store (website metadata can differ).
+                if self.shown.client != "stable" {
+                    if let Some(meta) = c
+                        .sha
+                        .as_deref()
+                        .and_then(|s| ms_data::paths::local_file(s, &ms_data::paths::lazer_data()))
+                        .and_then(|p| std::fs::read(p).ok())
+                        .and_then(|b| ms_data::lazer_index::metadata(&b))
+                    {
+                        let non_empty = |k: &str| meta.get(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                        if let Some(a) = non_empty("Artist") {
+                            c.artist = Some(a);
+                        }
+                        if let Some(t) = non_empty("Title") {
+                            c.song = Some(t);
+                        }
+                        if let Some(v) = non_empty("Version") {
+                            c.version = Some(v);
+                        }
+                    }
+                }
                 let copy = Some(crate::navigation::song_search(&c, &self.shown.client));
                 let first = if self.shown.client == "stable" { "press F5 in song select, then Ctrl+V" } else { "press Ctrl+V in song select" };
                 let msg = crate::navigation::with_invert(&c, format!("Ready: {first} · set {} manually", c.var));

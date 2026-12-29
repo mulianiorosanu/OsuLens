@@ -1699,3 +1699,49 @@ fn mini_window_live_telemetry_formats_and_fits_without_clipping() {
     h.get_by_label("UR 82.4");
     h.get_by_label("195x");
 }
+
+#[test]
+fn copying_search_on_downloaded_web_target_card_works_via_click_and_context_menu() {
+    let ctx = egui::Context::default();
+    let mut a = app(prefs(), &ctx);
+    a.sync_rec();
+    // Simulate a downloaded web map (including one whose split artist/song/version were absent)
+    let downloaded_web = Pick {
+        sha: Some("w".repeat(64)),
+        bid: Some(54321),
+        title: "Camellia - GHOST [4K Insane]".into(),
+        keys: 4,
+        rate: 1.0,
+        var: "NM 1.00×".into(),
+        installed: true,
+        source_web: true,
+        purpose: "nps".into(),
+        ..Pick::default()
+    };
+    let list = pool(&a, "nps", a.revision, vec![pick('a')]);
+    a.on_rec(list);
+    a.views.get_mut("nps").unwrap().target = Some(downloaded_web);
+    let mut h = harness(a);
+    h.step();
+
+    // Plain left-click on the current pick card copies its search
+    h.get_by_label_contains("Camellia - GHOST").click();
+    h.run_steps(4);
+    assert_eq!(
+        h.state().last_copied.as_deref(),
+        Some("artist=\"Camellia\"! title=\"GHOST\"! diff=\"4K Insane\"! cs=4")
+    );
+    assert!(h.state().flash.is_some());
+
+    // Right-click -> "Copy its search" also copies its search (and works on stable too)
+    h.state_mut().last_copied = None;
+    h.state_mut().units.client = "stable".into();
+    h.get_by_label_contains("Camellia - GHOST").click_secondary();
+    h.run_steps(4);
+    h.get_by_label("Copy its search").click();
+    h.run_steps(4);
+    assert_eq!(
+        h.state().last_copied.as_deref(),
+        Some("Camellia GHOST 4K Insane keys=4")
+    );
+}

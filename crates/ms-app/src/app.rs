@@ -210,6 +210,8 @@ pub struct App {
     pub std_history: crate::std_playlist::StdHistory,
     pub game_mode_filter: GameModeFilter,
     pub clipboard: Option<arboard::Clipboard>,
+    #[cfg(test)]
+    pub last_copied: Option<String>,
     pub flash: Option<(String, Instant)>, // a short footer note ("Copied") and when it goes
     profile_asked: bool, // the Stats pages are built once in the background for the main window's "you" comparisons
     keys_checked: Option<Instant>,
@@ -257,7 +259,10 @@ impl App {
             obs: Obs { note: "starting…".into(), ..Obs::default() }, shown: None, pending: None, generation: 0, requested: None, live: None, live_play: None, live_pp: None, card: None, card_note: None,
             views: MODES.into_iter().map(|m| (m, view())).collect(), stats: None, cleanup: Default::default(), stats_open: false, stats_wait: None, chips_open: HashSet::new(), revision: 0, selection_id: 0,
             units, result: None, result_dan: None, status_text: String::new(), delivery: None, jobs: Vec::new(), blocker: None, foot: String::new(), recs_opened: None, mini_opened: None, mini_need_h: 0., open: Open::default(), save_at: None, page: None, tracking, debug,
-            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., std_extra_h: 0., preview_rate: None, dan_filter: None, session_started: Instant::now(), session_plays: 0, session_best_ma: None, session_best_reform: None, show_ln_layer: false, show_jack_layer: false, last_timing: None, std_result: None, std_playlist: std_pl, std_history: crate::std_playlist::StdHistory::load(), game_mode_filter: GameModeFilter::Auto, clipboard: arboard::Clipboard::new().ok(), flash: None, profile_asked: false, keys_checked: None,
+            web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., std_extra_h: 0., preview_rate: None, dan_filter: None, session_started: Instant::now(), session_plays: 0, session_best_ma: None, session_best_reform: None, show_ln_layer: false, show_jack_layer: false, last_timing: None, std_result: None, std_playlist: std_pl, std_history: crate::std_playlist::StdHistory::load(), game_mode_filter: GameModeFilter::Auto, clipboard: arboard::Clipboard::new().ok(),
+            #[cfg(test)]
+            last_copied: None,
+            flash: None, profile_asked: false, keys_checked: None,
         };
         app.auto_keys(true);
         if !debug && asks_profile(&app.db) {
@@ -474,8 +479,8 @@ impl App {
         view.target = c.map(|c| *c);
         view.target_msg = msg;
         view.played = false;
-        if let (Some(text), Some(clip)) = (copy, self.clipboard.as_mut()) {
-            let _ = clip.set_text(text);
+        if let Some(text) = copy {
+            self.set_clipboard(&text);
         }
         self.overlay_update();
     }
@@ -636,9 +641,7 @@ impl App {
                 self.overlay_update();
             }
             Out::Copy { text, msg } => {
-                if let Some(clip) = self.clipboard.as_mut() {
-                    let _ = clip.set_text(text);
-                }
+                self.set_clipboard(&text);
                 self.status_text = msg;
             }
             Out::Target { mode, revision, selection_id, c, msg, copy } => {
@@ -1106,12 +1109,41 @@ pub use ms_rec::navigation::open_external;
 pub const BEATMAP_PAGE_TIP: &str = "lazer: its page in osu!, where you can download it. stable: the website.";
 
 impl App {
+    /// Write `text` to the OS clipboard with brief retries (Windows `OpenClipboard` can transiently fail
+    /// with `ClipboardOccupied`) and an egui fallback if `arboard` cannot write.
+    fn set_clipboard(&mut self, text: &str) -> bool {
+        if text.trim().is_empty() {
+            return false;
+        }
+        #[cfg(test)]
+        {
+            self.last_copied = Some(text.to_string());
+            if self.clipboard.is_none() {
+                return true;
+            }
+        }
+        if self.clipboard.is_none() {
+            self.clipboard = arboard::Clipboard::new().ok();
+        }
+        if let Some(clip) = self.clipboard.as_mut() {
+            for attempt in 0..5 {
+                if clip.set_text(text.to_string()).is_ok() {
+                    return true;
+                }
+                if attempt < 4 {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+        self.mail.ctx.copy_text(text.to_string());
+        true
+    }
+
     /// Text to the clipboard, and "Copied" in the main window's footer for 2 s.
     pub fn copy(&mut self, text: String) {
-        if let Some(clip) = self.clipboard.as_mut() {
-            let _ = clip.set_text(text);
+        if self.set_clipboard(&text) {
+            self.flash = Some(("Copied".to_string(), Instant::now() + Duration::from_secs(2)));
         }
-        self.flash = Some(("Copied".to_string(), Instant::now() + Duration::from_secs(2)));
     }
 
     /// Settings' "Share replays for calibration…": the zip is written beside the app's data off the UI thread, then its

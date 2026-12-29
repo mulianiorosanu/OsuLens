@@ -892,7 +892,8 @@ impl App {
             let off = fmt::set_check(c, &self.obs).2;
             // form and first read: tooltip only (user 2026-11-21)
             let tip = [v.target_tip.clone(), (!off.is_empty()).then(|| format!("Not set yet: {}.", off.join("; "))), (!v.phase.is_empty()).then(|| v.phase.clone()),
-                       fmt::pick_note(c, &self.obs, self.card.as_deref()).map(|n| format!("{n}%: you haven't learned to read this map's SV yet")), fmt::learning_note(c)]
+                       fmt::pick_note(c, &self.obs, self.card.as_deref()).map(|n| format!("{n}%: you haven't learned to read this map's SV yet")), fmt::learning_note(c),
+                       Some("Click: copy its search. Right-click: skip for 12 h, copy, website.".to_string())]
                 .into_iter().flatten().reduce(|a, b| format!("{a}\n{b}"));
             // the current pick answers clicks like the rows under it (user 2026-11-26: no menu on it)
             let target_bg = self.card_bgs.get(c.sha.as_deref(), c.md5.as_deref(), c.set_id, c.installed).cloned();
@@ -924,12 +925,12 @@ impl App {
                 }
             });
             });
-            let mut r = card.response;
+            let mut r = card.response.on_hover_cursor(egui::CursorIcon::PointingHand);
             if let Some(t) = &tip {
                 r = r.on_hover_text(t);
             }
             let (target, bid) = (c.clone(), c.bid);
-            let (mut copy, mut snooze) = (r.middle_clicked() || (r.clicked() && ui.input(|i| i.modifiers.command)), false);
+            let (mut copy, mut snooze) = (r.clicked() || r.middle_clicked(), false);
             r.context_menu(|ui| {
                 if ui.button("Skip for 12 h").on_hover_text("Out of every list until then; the next pick comes").clicked() {
                     snooze = true;
@@ -1066,6 +1067,8 @@ impl App {
                 );
             }
         });
+        let copied_text = copied.and_then(|i| shown.get(i)).map(|c| ms_rec::navigation::song_search(c, &self.units.client));
+        let snoozed_pick = snoozed.and_then(|i| shown.get(i)).cloned();
         let hover = ui.rect_contains_pointer(area.inner_rect);
         let view = self.views.get_mut(mode).expect("a tab");
         let left = view.hover && !hover;
@@ -1073,10 +1076,10 @@ impl App {
         if left {
             self.flush_pool(mode); // a list under the pointer never moves
         }
-        if let Some(text) = copied.and_then(|i| self.views[mode].shown.get(i)).map(|c| ms_rec::navigation::song_search(c, &self.units.client)) {
+        if let Some(text) = copied_text {
             self.copy(text);
         }
-        if let Some(c) = snoozed.and_then(|i| self.views[mode].shown.get(i)).cloned() {
+        if let Some(c) = snoozed_pick {
             self.snooze(c, mode);
         }
         if let Some(i) = clicked {
