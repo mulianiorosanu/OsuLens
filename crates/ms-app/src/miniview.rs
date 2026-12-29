@@ -46,6 +46,61 @@ pub fn msd_colours(msd: f64) -> Vec<Color32> {
     vec![rgb(sample(lo)), rgb(sample(msd))]
 }
 
+/// Difficulty-based osu! star rating colour gradient for dark HUD backgrounds.
+/// Follows osu!lazer's star spectrum from Easy (blue/cyan) through Normal (green),
+/// Hard (yellow), Insane (coral/pink), Expert (magenta/violet), and 9★+ prismatic gold→violet.
+pub fn sr_colours(sr: f64) -> Vec<Color32> {
+    const STOPS: [(f64, u32); 10] = [
+        (0.10, 0x9aa4b2), // beginner grey
+        (1.25, 0x4fc0ff), // Easy cyan-blue
+        (2.00, 0x4fffd5), // Normal mint
+        (2.50, 0x7cff4f), // Normal lime green
+        (3.30, 0xf6f05c), // Hard yellow
+        (4.20, 0xff8068), // Hard/Insane coral-orange
+        (4.90, 0xff4e6f), // Insane rose-red
+        (5.80, 0xc645b8), // Expert magenta
+        (6.70, 0x8583ff), // Expert+ electric indigo-violet (lifted for dark card readability)
+        (8.50, 0xb084ff), // 8★+ luminous violet
+    ];
+    const HIGH: [(f64, u32); 5] = [
+        (9.0, 0xf6f05c),  // gold
+        (10.0, 0xff8068), // coral
+        (11.0, 0xff4e6f), // crimson-pink
+        (12.0, 0xd85be8), // magenta
+        (13.5, 0x8583ff), // electric violet
+    ];
+    let rgb = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    let mix = |a: u32, b: u32, f: f64| -> u32 {
+        [16, 8, 0].iter().fold(0, |out, s| {
+            let (x, y) = (f64::from((a >> s) & 255), f64::from((b >> s) & 255));
+            out | (((x * (1.0 - f) + y * f).round() as u32) << s)
+        })
+    };
+    let sample = |spec: &[(f64, u32)], x: f64| -> u32 {
+        if x <= spec[0].0 {
+            return spec[0].1;
+        }
+        for w in spec.windows(2) {
+            if x <= w[1].0 {
+                let f = ((x - w[0].0) / (w[1].0 - w[0].0)).clamp(0.0, 1.0);
+                return mix(w[0].1, w[1].1, f);
+            }
+        }
+        spec[spec.len() - 1].1
+    };
+    if sr >= 9.0 {
+        // Multi-stop prismatic gradient for 9★+ maps (matches osu!lazer's high-SR text gradient)
+        let mut out: Vec<Color32> = HIGH.iter().filter(|(t, _)| *t < sr).map(|(_, c)| rgb(*c)).collect();
+        out.push(rgb(sample(&HIGH, sr)));
+        if out.len() == 1 {
+            out.push(rgb(HIGH[1].1));
+        }
+        return out;
+    }
+    let lo = (sr - 0.8).max(STOPS[0].0);
+    vec![rgb(sample(&STOPS, lo)), rgb(sample(&STOPS, sr))]
+}
+
 fn lerp_stops(stops: &[Color32], f: f32) -> Color32 {
     if stops.len() <= 1 {
         return stops.first().copied().unwrap_or(Color32::WHITE);
@@ -535,7 +590,7 @@ impl App {
         });
     }
 
-    fn mini_msd_block(&self, ui: &mut Ui, a: &Analysis) {
+    fn mini_msd_block(&self, ui: &mut Ui, a: &Analysis, active_pp: Option<&LivePpSnapshot>) {
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
             ui.spacing_mut().item_spacing.y = px(1.0);
             if let Some(msd) = a.dan_report.as_ref().and_then(|r| r.msd.as_ref()) {
@@ -584,13 +639,13 @@ impl App {
                 )
                 .on_hover_text(&tip);
             } else if a.std_report.is_some() || a.keys != 4 {
-                let sr = a.osu_stars.unwrap_or(a.overall);
+                let sr = active_pp.map(|s| s.stars).or(a.osu_stars).unwrap_or(a.overall);
                 let eyebrow = if a.std_report.is_some() { "OSU!STD SR".to_string() } else { format!("{}K SR", a.keys) };
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::left_to_right(Align::Center), |ui| {
                     ui.label(RichText::new(eyebrow).size(theme::small() * 0.88).color(DIM));
                 });
                 let (int_part, frac_part) = split_two_decimals(sr);
-                let cols = [Color32::from_rgb(0xff, 0xd9, 0x66), CONVERT];
+                let cols = sr_colours(sr);
                 stylized_hero(
                     ui,
                     &int_part,
@@ -601,15 +656,16 @@ impl App {
                     format!("{sr:.2}★"),
                 )
                 .on_hover_text(if a.std_report.is_some() {
-                    "osu!standard star rating (MSD applies to 4K mania)."
+                    "osu!standard star rating (color scales with difficulty)."
                 } else {
                     "osu! star rating (MinaCalc MSD applies to 4K mania)."
                 });
-                ui.label(
-                    RichText::new(if a.std_report.is_some() { "osu!std".to_string() } else { format!("{}K", a.keys) })
-                        .size(theme::small())
-                        .color(DIM),
-                );
+                let sub = match &a.std_report {
+                    Some(rep) if !rep.primary_skill.is_empty() => rep.primary_skill.clone(),
+                    Some(_) => "osu!std".to_string(),
+                    None => format!("{}K", a.keys),
+                };
+                ui.add(egui::Label::new(RichText::new(sub).size(theme::small()).color(DIM)).truncate());
             } else {
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::left_to_right(Align::Center), |ui| {
                     ui.label(RichText::new("4K MINACALC").size(theme::small() * 0.88).color(DIM));
@@ -700,7 +756,7 @@ impl App {
                     ui.spacing_mut().item_spacing.x = px(6.0);
                     let left_w = (full_w * 0.54).max(px(96.0));
                     ui.allocate_ui(Vec2::new(left_w, 0.0), |ui| {
-                        self.mini_msd_block(ui, a);
+                        self.mini_msd_block(ui, a, active_pp.as_ref());
                     });
                     let right_w = ui.available_width().max(px(72.0));
                     ui.allocate_ui(Vec2::new(right_w, 0.0), |ui| {

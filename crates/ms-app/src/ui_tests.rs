@@ -1393,3 +1393,16 @@ fn mini_window_button_and_settings_round_trip() {
     assert!(loaded.mini_open);
     assert_eq!(loaded.mini_win, h.state().s.mini_win);
 }
+
+#[test]
+fn std_star_rating_colours_scale_with_difficulty() {
+    let easy = crate::miniview::sr_colours(1.5);
+    let hard = crate::miniview::sr_colours(3.8);
+    let insane = crate::miniview::sr_colours(5.2);
+    let expert = crate::miniview::sr_colours(7.0);
+    let extreme = crate::miniview::sr_colours(15.0);
+    assert_ne!(easy, hard);
+    assert_ne!(hard, insane);
+    assert_ne!(insane, expert);
+    assert!(extreme.len() >= 4, "9★+ uses multi-stop prismatic gradient: {extreme:?}");
+}
