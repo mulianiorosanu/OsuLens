@@ -19,6 +19,9 @@ struct Running {
     rx: Receiver<Out>,
     halt: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    // Serialise worker-spawning tests: each spawns background-priority threads that
+    // starve each other (0.9 s solo vs 137–177 s parallel on Windows).
+    _guard: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Drop for Running {
@@ -32,9 +35,9 @@ impl Drop for Running {
 }
 
 impl Running {
-    /// The first message `pick` accepts, within 20 s.
+    /// The first message `pick` accepts, within 60 s.
     fn wait<T>(&self, what: &str, mut pick: impl FnMut(Out) -> Option<T>) -> T {
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + Duration::from_secs(60);
         loop {
             match self.rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
                 Ok(m) => {
@@ -56,14 +59,20 @@ impl Running {
 }
 
 fn run(w: &World, busy: bool) -> Running {
+    static WORKER_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = WORKER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     sandbox();
+    // Skip the 6.26 MB per-note neural net on synthetic 2400-note fixtures (66–72 s each on Windows);
+    // none of the world tests assert on per-note predictions.
+    // SAFETY: guarded by WORKER_LOCK before spawning the worker thread.
+    unsafe { std::env::set_var("MS_NO_PERNOTE", "1") };
     let (tx, rx) = channel();
     let tx = Mutex::new(tx);
     let hooks = Hooks { emit: Arc::new(move |m| { let _ = tx.lock().unwrap().send(m); }), busy: Arc::new(move || busy), game: Arc::new(|| false), list_open: Arc::new(|| true) };
     let (q, halt) = (Arc::new(Queue::default()), Arc::new(AtomicBool::new(false)));
     let public = w.public.clone();
     let thread = spawn(move |_| Ok(public), q.clone(), hooks, halt.clone(), w.dir.join("rec.db"));
-    Running { q, rx, halt, thread: Some(thread) }
+    Running { q, rx, halt, thread: Some(thread), _guard }
 }
 
 #[test]

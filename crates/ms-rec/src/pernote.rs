@@ -139,6 +139,9 @@ pub fn today() -> f64 {
 
 impl PerNote {
     pub fn load() -> Option<PerNote> {
+        if std::env::var_os("MS_NO_PERNOTE").is_some() {
+            return None;
+        }
         let own = std::fs::read_to_string(ms_data::paths::data().join("notenet.json")).ok();
         PerNote::parse(own.as_deref().unwrap_or(SHIPPED)).map_err(|e| eprintln!("notenet.json: {e}")).ok()
     }

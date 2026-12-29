@@ -6,3 +6,9 @@ resolver = "2"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+[profile.dev.package.ms-calc]
+opt-level = 2
+
+[profile.dev.package.ms-model]
+opt-level = 2
