@@ -1444,3 +1444,67 @@ fn std_star_rating_colours_scale_with_difficulty() {
     assert_ne!(auto, fun);
     assert_ne!(fun, sys);
 }
+
+#[test]
+fn mini_window_pending_height_matches_loaded_height() {
+    let measure = |pending: bool| -> f32 {
+        let ctx = egui::Context::default();
+        let mut a = app(prefs(), &ctx);
+        let path = PathBuf::from("height_match.osu");
+        a.obs.path = Some(path.clone());
+        a.live_pp = Some(crate::live_pp::LivePpSnapshot {
+            path: path.clone(),
+            rate: 1.0,
+            mods_bits: 0,
+            lazer: true,
+            is_mania: true,
+            stars: 6.45,
+            ss_pp: 512.0,
+            pp_98: 440.0,
+            pp_95: 325.0,
+            live_pp: None,
+            if_fc_pp: None,
+            live_acc: None,
+            in_play: false,
+            hits: None,
+        });
+        if pending {
+            a.pending = Some(crate::app::Pending {
+                title: "Galaxy Collapse".into(),
+                artist: "Kurokotei".into(),
+                version: "4K Insane".into(),
+                creator: "Mapper".into(),
+                context: "4K · 1.00×".into(),
+            });
+        } else {
+            a.shown = Some(Selected {
+                path: path.clone(),
+                rate: 1.0,
+                mods: String::new(),
+                result: Ok(mock_analysis_4k(path, "rice", 60.0)),
+            });
+        }
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(376., 190.))
+            .allow_missing_glyphs()
+            .with_context_setup(crate::theme::apply)
+            .build_ui_state(
+                |ui, a: &mut App| {
+                    let size = ui.ctx().input(|i| i.content_rect().size());
+                    crate::theme::scaled(ui, a.mini_scale(size));
+                    let m = crate::theme::px(8.) as i8;
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().inner_margin(m))
+                        .show(ui, |ui| a.mini_ui(ui));
+                },
+                a,
+            );
+        h.run_steps(4);
+        h.state().mini_need_h
+    };
+    let (h_pending, h_loaded) = (measure(true), measure(false));
+    assert!(
+        (h_pending - h_loaded).abs() <= 2.0,
+        "pending height ({h_pending}) should match loaded height ({h_loaded})"
+    );
+}

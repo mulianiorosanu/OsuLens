@@ -630,17 +630,19 @@ impl App {
         ui.with_layout(Layout::top_down(Align::Max), |ui| {
             ui.spacing_mut().item_spacing.y = px(1.0);
             let Some(snap) = snap else {
-                ui.label(RichText::new("MAP PP").size(theme::small() * 0.88).color(DIM));
+                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new("MAP PP").size(theme::small() * 0.88).color(DIM));
+                });
                 stylized_hero(
                     ui,
                     "…",
                     None,
                     Some(("pp", false)),
-                    theme::body() * 2.2,
+                    theme::body() * 2.50,
                     &[DIM],
                     "… pp".to_string(),
                 );
-                theme::dim_small(ui, "reading PP…");
+                ui.add(egui::Label::new(RichText::new("reading PP…").size(theme::small()).color(DIM)).truncate());
                 return;
             };
             let tip = pp_tooltip(snap);
@@ -951,29 +953,61 @@ impl App {
                     }
                 });
             } else if let Some(p) = &self.pending {
-                let title = if p.title.is_empty() { "?" } else { p.title.as_str() };
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(title)
-                            .font(FontId::new(theme::body() * 1.1, FontFamily::Name("bold".into())))
-                            .color(TEXT),
-                    )
-                    .truncate(),
-                );
-                ui.add(egui::Label::new(RichText::new(format!("[{}]", p.version)).size(theme::small()).color(DIM)).truncate());
-                ui.add_space(px(4.0));
+                // Mirror the exact vertical structure of the loaded state so the card height never jumps.
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = px(0.5);
+                    let title = if p.title.is_empty() { "?" } else { p.title.as_str() };
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(title)
+                                .font(FontId::new(theme::body() * 1.1, FontFamily::Name("bold".into())))
+                                .color(TEXT),
+                        )
+                        .truncate(),
+                    );
+                    ui.add(egui::Label::new(RichText::new(format!("[{}]", p.version)).size(theme::small()).color(DIM)).truncate());
+                });
+
+                ui.add_space(px(1.0));
+                let (_, eff_rate, _) = self.effective();
                 let full_w = ui.available_width();
                 ui.allocate_ui_with_layout(Vec2::new(full_w, 0.0), Layout::left_to_right(Align::Min), |ui| {
-                    ui.allocate_ui(Vec2::new(full_w * 0.54, 0.0), |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("…").font(FontId::new(theme::body() * 2.2, FontFamily::Name("bold".into()))).color(DIM));
-                            theme::dim(ui, "Calculating MSD…");
+                    ui.spacing_mut().item_spacing.x = px(6.0);
+                    let left_w = (full_w * 0.54).max(px(96.0));
+                    ui.allocate_ui(Vec2::new(left_w, 0.0), |ui| {
+                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.y = px(1.0);
+                            self.render_mod_eyebrow(ui, "", eff_rate);
+                            stylized_hero(
+                                ui,
+                                "…",
+                                None,
+                                Some(("MSD", true)),
+                                theme::body() * 2.50,
+                                &[DIM],
+                                "… MSD".to_string(),
+                            );
+                            ui.add(egui::Label::new(RichText::new("Calculating…").size(theme::small()).color(DIM)).truncate());
                         });
                     });
                     let right_w = ui.available_width().max(px(72.0));
                     ui.allocate_ui(Vec2::new(right_w, 0.0), |ui| {
                         self.mini_pp_block(ui, active_pp.as_ref());
                     });
+                });
+
+                ui.add_space(px(1.0));
+                let sep_rect = ui.allocate_exact_size(Vec2::new(ui.available_width(), px(1.0)), Sense::hover()).0;
+                ui.painter().rect_filled(sep_rect, 0.0, theme::BORDER.gamma_multiply(0.6));
+                ui.add_space(px(1.5));
+
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(px(0.0), px(1.5));
+                    ui.label(
+                        RichText::new("Calculating dan & stats…")
+                            .size(theme::body() * 0.94)
+                            .color(DIM),
+                    );
                 });
             } else {
                 ui.label(
