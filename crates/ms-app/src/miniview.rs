@@ -468,24 +468,75 @@ pub fn mod_category_color(acronym: &str) -> Color32 {
     }
 }
 
-/// Active selected mod acronyms (e.g. `["HD", "DT"]`, or `["NM"]` when no mods are active).
-pub fn active_mods_list(mods: Option<&[serde_json::Value]>, fallback: &str) -> Vec<String> {
-    let from_obs: Vec<String> = mods
+/// Active selected mods as `(acronym, display_label)` pairs, always including the speed rate
+/// on speed mods (`DT 1.50x`, `DT 1.20x`, `HT 0.75x`, `HT 0.90x`, `NC`, `DC`), and appending
+/// a preview-rate badge (`1.15x*`) when rate preview is active.
+pub fn active_mods_list(
+    mods: Option<&[serde_json::Value]>,
+    fallback: &str,
+    rate: f64,
+    preview_rate: Option<f64>,
+) -> Vec<(String, String)> {
+    let format_mod = |acronym: String, speed: Option<f64>| -> (String, String) {
+        let label = match acronym.as_str() {
+            "DT" | "NC" => {
+                let r = speed.filter(|r| r.is_finite() && *r > 0.05).unwrap_or(1.5);
+                format!("{acronym} {r:.2}x")
+            }
+            "HT" | "DC" => {
+                let r = speed.filter(|r| r.is_finite() && *r > 0.05).unwrap_or(0.75);
+                format!("{acronym} {r:.2}x")
+            }
+            _ => acronym.clone(),
+        };
+        (acronym, label)
+    };
+
+    let mut out: Vec<(String, String)> = mods
         .into_iter()
         .flatten()
-        .filter_map(|m| m.get("acronym").or(Some(m)).and_then(serde_json::Value::as_str))
-        .map(|s| s.trim().to_ascii_uppercase())
-        .filter(|s| !s.is_empty())
+        .filter_map(|m| {
+            let ac = m
+                .get("acronym")
+                .or(Some(m))
+                .and_then(serde_json::Value::as_str)?
+                .trim()
+                .to_ascii_uppercase();
+            if ac.is_empty() {
+                return None;
+            }
+            let speed = m
+                .get("settings")
+                .and_then(|s| s.get("speed_change"))
+                .and_then(serde_json::Value::as_f64);
+            Some(format_mod(ac, speed))
+        })
         .collect();
-    if !from_obs.is_empty() {
-        return from_obs;
+
+    if out.is_empty() {
+        out = fallback
+            .split(|c| c == '+' || c == ',' || c == ' ')
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| !s.is_empty())
+            .map(|ac| format_mod(ac, None))
+            .collect();
     }
-    let clean: Vec<String> = fallback
-        .split(|c| c == '+' || c == ',' || c == ' ')
-        .map(|s| s.trim().to_ascii_uppercase())
-        .filter(|s| !s.is_empty())
-        .collect();
-    if !clean.is_empty() { clean } else { vec!["NM".to_string()] }
+
+    if out.is_empty() {
+        out.push(("NM".to_string(), "NM".to_string()));
+    }
+
+    let has_speed_mod = out
+        .iter()
+        .any(|(ac, _)| matches!(ac.as_str(), "DT" | "NC" | "HT" | "DC"));
+
+    if let Some(pr) = preview_rate {
+        out.push(("PREVIEW".to_string(), format!("{pr:.2}x*")));
+    } else if !has_speed_mod && (rate - 1.0).abs() > 0.004 {
+        out.push(("RATE".to_string(), format!("{rate:.2}x")));
+    }
+
+    out
 }
 
 /// Split a floating-point value formatted to 2 decimals into `(integer_part, ".dd")`.
@@ -664,21 +715,25 @@ impl App {
         });
     }
 
-    fn render_mod_eyebrow(&self, ui: &mut Ui, fallback_mods: &str) {
+    fn render_mod_eyebrow(&self, ui: &mut Ui, fallback_mods: &str, rate: f64) {
         ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::left_to_right(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = px(3.5);
-            let mods = active_mods_list(self.obs.mods.as_deref(), fallback_mods);
+            let mods = active_mods_list(self.obs.mods.as_deref(), fallback_mods, rate, self.preview_rate);
             let max_x = ui.max_rect().right();
-            for (idx, m) in mods.iter().enumerate() {
-                // Keep mod pills inside the left column width
-                let need = px(22.0);
+            let font = FontId::new(theme::small() * 0.84, FontFamily::Name("bold".into()));
+            for (idx, (ac, label)) in mods.iter().enumerate() {
+                let g = ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), font.clone(), Color32::WHITE));
+                let need = galley_ink_rect(&g).width() + px(10.0);
                 if idx > 0 && ui.cursor().left() + need > max_x {
                     let rem = mods.len() - idx;
                     ui.label(RichText::new(format!("+{rem}")).size(theme::small() * 0.84).color(DIM));
                     break;
                 }
-                let col = mod_category_color(m);
-                status_pill(ui, m, col, false);
+                let col = match ac.as_str() {
+                    "PREVIEW" | "RATE" => ACCENT,
+                    other => mod_category_color(other),
+                };
+                status_pill(ui, label, col, false);
             }
         });
     }
@@ -700,7 +755,7 @@ impl App {
                     "stamina" => "Stamina",
                     _ => "Stream",
                 };
-                self.render_mod_eyebrow(ui, &a.mods);
+                self.render_mod_eyebrow(ui, &a.mods, a.rate);
 
                 let (int_part, frac_part) = split_two_decimals(val);
                 stylized_hero(
@@ -725,7 +780,7 @@ impl App {
                 .on_hover_text(&tip);
             } else if a.std_report.is_some() || a.keys != 4 {
                 let sr = active_pp.map(|s| s.stars).or(a.osu_stars).unwrap_or(a.overall);
-                self.render_mod_eyebrow(ui, &a.mods);
+                self.render_mod_eyebrow(ui, &a.mods, a.rate);
                 let (int_part, frac_part) = split_two_decimals(sr);
                 let cols = sr_colours(sr);
                 stylized_hero(
@@ -749,7 +804,7 @@ impl App {
                 };
                 ui.add(egui::Label::new(RichText::new(sub).size(theme::small()).color(DIM)).truncate());
             } else {
-                self.render_mod_eyebrow(ui, &a.mods);
+                self.render_mod_eyebrow(ui, &a.mods, a.rate);
                 stylized_hero(
                     ui,
                     "—",
@@ -787,46 +842,35 @@ impl App {
             ui.spacing_mut().item_spacing.y = px(3.5);
 
             if let Some(a) = &analysis {
-                // 1. Header: Title + Difficulty Name (left), Rate pill (right)
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    let show_rate = (a.rate - 1.0).abs() > 0.004 || self.preview_rate.is_some();
-                    if show_rate {
-                        let tag = if self.preview_rate.is_some() {
-                            format!("{:.2}x*", a.rate)
-                        } else {
-                            format!("{:.2}x", a.rate)
-                        };
-                        status_pill(ui, &tag, ACCENT, false);
-                    }
-                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing.y = px(0.5);
-                        let title = if a.title.is_empty() { "?" } else { a.title.as_str() };
-                        let t_lbl = ui.add(
-                            egui::Label::new(
-                                RichText::new(title)
-                                    .font(FontId::new(theme::body() * 1.1, FontFamily::Name("bold".into())))
-                                    .color(TEXT),
-                            )
-                            .truncate()
-                            .sense(Sense::click()),
-                        );
-                        let d_lbl = ui.add(
-                            egui::Label::new(
-                                RichText::new(format!("[{}]", a.version))
-                                    .size(theme::small())
-                                    .color(DIM),
-                            )
-                            .truncate()
-                            .sense(Sense::click()),
-                        );
-                        let full_tip = format!("{} - {} [{}]\nClick to copy", a.artist, title, a.version);
-                        for r in [t_lbl, d_lbl] {
-                            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&full_tip);
-                            if r.clicked() {
-                                self.copy(crate::mainview::search_text(a));
-                            }
+                // 1. Header: Title + Difficulty Name (full card width)
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = px(0.5);
+                    let title = if a.title.is_empty() { "?" } else { a.title.as_str() };
+                    let t_lbl = ui.add(
+                        egui::Label::new(
+                            RichText::new(title)
+                                .font(FontId::new(theme::body() * 1.1, FontFamily::Name("bold".into())))
+                                .color(TEXT),
+                        )
+                        .truncate()
+                        .sense(Sense::click()),
+                    );
+                    let d_lbl = ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("[{}]", a.version))
+                                .size(theme::small())
+                                .color(DIM),
+                        )
+                        .truncate()
+                        .sense(Sense::click()),
+                    );
+                    let full_tip = format!("{} - {} [{}]\nClick to copy", a.artist, title, a.version);
+                    for r in [t_lbl, d_lbl] {
+                        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&full_tip);
+                        if r.clicked() {
+                            self.copy(crate::mainview::search_text(a));
                         }
-                    });
+                    }
                 });
 
                 // 2. Hero row: Stylized big MSD (left) + Stylized live PP reader (right), top-aligned on the same row

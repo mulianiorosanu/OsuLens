@@ -1406,10 +1406,30 @@ fn std_star_rating_colours_scale_with_difficulty() {
     assert_ne!(hard, insane);
     assert_ne!(insane, expert);
     assert!(extreme.len() >= 4, "9★+ uses multi-stop prismatic gradient: {extreme:?}");
-    assert_eq!(crate::miniview::active_mods_list(None, ""), vec!["NM"]);
+    assert_eq!(crate::miniview::active_mods_list(None, "", 1.0, None), vec![("NM".into(), "NM".into())]);
+    // Stable DT / HT always include 1.50x / 0.75x on the speed mod pill
     assert_eq!(
-        crate::miniview::active_mods_list(Some(&[json!({"acronym": "HD"}), json!({"acronym": "DT"})]), ""),
-        vec!["HD", "DT"]
+        crate::miniview::active_mods_list(Some(&[json!({"acronym": "HD"}), json!({"acronym": "DT"})]), "", 1.5, None),
+        vec![("HD".into(), "HD".into()), ("DT".into(), "DT 1.50x".into())]
+    );
+    assert_eq!(
+        crate::miniview::active_mods_list(Some(&[json!({"acronym": "HT"})]), "", 0.75, None),
+        vec![("HT".into(), "HT 0.75x".into())]
+    );
+    // Lazer custom speed_change appears directly on the speed mod pill
+    assert_eq!(
+        crate::miniview::active_mods_list(
+            Some(&[json!({"acronym": "DT", "settings": {"speed_change": 1.2}})]),
+            "",
+            1.2,
+            None,
+        ),
+        vec![("DT".into(), "DT 1.20x".into())]
+    );
+    // Preview rate appends a preview pill
+    assert_eq!(
+        crate::miniview::active_mods_list(None, "", 1.15, Some(1.15)),
+        vec![("NM".into(), "NM".into()), ("PREVIEW".into(), "1.15x*".into())]
     );
     // Distinct osu!lazer mod category colours
     let red = crate::miniview::mod_category_color("EZ");
