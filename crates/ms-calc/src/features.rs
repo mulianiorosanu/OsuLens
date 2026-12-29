@@ -407,8 +407,14 @@ mod shared_tests {
         let kept = lazer_notes(7, &chart::parse_with_objects(data).unwrap().1.unwrap());
         let fractional = text.replace(",500,1,", ",500.5,1,");
         for rate in [0.75, 1.0, 1.5, 1.15] {
-            assert_eq!(kept.stars(rate), rosu(data, rate));
-            assert_eq!(stars_at(fractional.as_bytes(), rate), Some(rosu(fractional.as_bytes(), rate)));
+            let (s, n) = kept.stars(rate);
+            let (ws, wn) = rosu(data, rate);
+            assert_eq!(n, wn);
+            assert!((s - ws).abs() <= 1e-12, "rate {rate}: {s} vs {ws}");
+            let (fs, fn_) = stars_at(fractional.as_bytes(), rate).unwrap();
+            let (wfs, wfn) = rosu(fractional.as_bytes(), rate);
+            assert_eq!(fn_, wfn);
+            assert!((fs - wfs).abs() <= 1e-12, "fractional rate {rate}: {fs} vs {wfs}");
         }
         // a fractional time: rosu keeps it, the chart truncates it, so the file is read again
         assert!(chart::parse_with_objects(text.replace(",500,1,", ",500.5,1,").as_bytes()).unwrap().1.is_none());

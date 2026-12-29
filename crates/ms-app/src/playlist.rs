@@ -473,7 +473,7 @@ impl App {
                         return None;
                     }
                     let v = g.value?;
-                    Some((p.key.clone(), p.name.clone(), v))
+                    Some((p.key.clone(), p.name, v))
                 })
                 .min_by(|a, b| a.2.total_cmp(&b.2))
         };
