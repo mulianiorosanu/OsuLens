@@ -414,9 +414,35 @@ fn pp_tooltip(snap: &LivePpSnapshot) -> String {
     lines.join("\n")
 }
 
-/// Format active selected mods (e.g. `HDDT`, `HDHR`, or `NM` when no mods are active).
-pub fn active_mods_label(mods: Option<&[serde_json::Value]>, fallback: &str) -> String {
-    let from_obs: String = mods
+/// osu!lazer mod category colour (`OsuColour.ForModType`) for an uppercase mod acronym.
+pub fn mod_category_color(acronym: &str) -> Color32 {
+    match acronym {
+        // Difficulty Reduction (lime green)
+        "EZ" | "NF" | "HT" | "DC" | "NR" => Color32::from_rgb(0xb2, 0xff, 0x66),
+        // Difficulty Increase (coral red)
+        "HR" | "SD" | "PF" | "DT" | "NC" | "HD" | "FL" | "FI" | "CO" | "AC" | "BL" | "ST" | "TC" => {
+            Color32::from_rgb(0xff, 0x66, 0x66)
+        }
+        // Conversion (electric violet)
+        "RD" | "MR" | "DA" | "CL" | "TP" | "AL" | "SG" | "DS" | "IN" | "CS" | "HO" => {
+            Color32::from_rgb(0xa3, 0x7f, 0xff)
+        }
+        // Automation (sky blue)
+        "AT" | "CN" | "RX" | "AP" | "SO" => Color32::from_rgb(0x66, 0xcc, 0xff),
+        // Fun (vibrant magenta-pink)
+        "WU" | "WD" | "MU" | "AS" | "TR" | "WG" | "SI" | "GR" | "DF" | "BR" | "AD" | "DP" | "BM" | "MG" | "RP" | "SY" | "FR" | "BU" | "SW" | "FF" => {
+            Color32::from_rgb(0xff, 0x66, 0xaa)
+        }
+        // System (warm gold)
+        "SV2" | "V2" | "TD" => Color32::from_rgb(0xf6, 0xc4, 0x53),
+        // No Mod / unknown
+        _ => DIM,
+    }
+}
+
+/// Active selected mod acronyms (e.g. `["HD", "DT"]`, or `["NM"]` when no mods are active).
+pub fn active_mods_list(mods: Option<&[serde_json::Value]>, fallback: &str) -> Vec<String> {
+    let from_obs: Vec<String> = mods
         .into_iter()
         .flatten()
         .filter_map(|m| m.get("acronym").or(Some(m)).and_then(serde_json::Value::as_str))
@@ -426,12 +452,12 @@ pub fn active_mods_label(mods: Option<&[serde_json::Value]>, fallback: &str) -> 
     if !from_obs.is_empty() {
         return from_obs;
     }
-    let clean: String = fallback
+    let clean: Vec<String> = fallback
         .split(|c| c == '+' || c == ',' || c == ' ')
         .map(|s| s.trim().to_ascii_uppercase())
         .filter(|s| !s.is_empty())
         .collect();
-    if !clean.is_empty() { clean } else { "NM".to_string() }
+    if !clean.is_empty() { clean } else { vec!["NM".to_string()] }
 }
 
 /// Split a floating-point value formatted to 2 decimals into `(integer_part, ".dd")`.
@@ -660,22 +686,25 @@ impl App {
                 .on_hover_text(&tip);
             } else if a.std_report.is_some() || a.keys != 4 {
                 let sr = active_pp.map(|s| s.stars).or(a.osu_stars).unwrap_or(a.overall);
-                let (eyebrow, eyebrow_col) = if a.std_report.is_some() {
-                    let m = active_mods_label(self.obs.mods.as_deref(), &a.mods);
-                    let col = if m == "NM" { DIM } else { ACCENT };
-                    (m, col)
-                } else {
-                    (format!("{}K SR", a.keys), DIM)
-                };
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(&eyebrow)
-                                .font(FontId::new(theme::small() * 0.90, FontFamily::Name("bold".into())))
-                                .color(eyebrow_col),
-                        )
-                        .truncate(),
-                    );
+                    if a.std_report.is_some() {
+                        ui.spacing_mut().item_spacing.x = px(3.5);
+                        let mods = active_mods_list(self.obs.mods.as_deref(), &a.mods);
+                        let max_x = ui.max_rect().right();
+                        for (idx, m) in mods.iter().enumerate() {
+                            // Keep mod pills inside the left column width
+                            let need = px(22.0);
+                            if idx > 0 && ui.cursor().left() + need > max_x {
+                                let rem = mods.len() - idx;
+                                ui.label(RichText::new(format!("+{rem}")).size(theme::small() * 0.84).color(DIM));
+                                break;
+                            }
+                            let col = mod_category_color(m);
+                            status_pill(ui, m, col, false);
+                        }
+                    } else {
+                        ui.label(RichText::new(format!("{}K SR", a.keys)).size(theme::small() * 0.88).color(DIM));
+                    }
                 });
                 let (int_part, frac_part) = split_two_decimals(sr);
                 let cols = sr_colours(sr);

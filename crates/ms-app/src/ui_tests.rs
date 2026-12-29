@@ -1405,9 +1405,21 @@ fn std_star_rating_colours_scale_with_difficulty() {
     assert_ne!(hard, insane);
     assert_ne!(insane, expert);
     assert!(extreme.len() >= 4, "9★+ uses multi-stop prismatic gradient: {extreme:?}");
-    assert_eq!(crate::miniview::active_mods_label(None, ""), "NM");
+    assert_eq!(crate::miniview::active_mods_list(None, ""), vec!["NM"]);
     assert_eq!(
-        crate::miniview::active_mods_label(Some(&[json!({"acronym": "HD"}), json!({"acronym": "DT"})]), ""),
-        "HDDT"
+        crate::miniview::active_mods_list(Some(&[json!({"acronym": "HD"}), json!({"acronym": "DT"})]), ""),
+        vec!["HD", "DT"]
     );
+    // Distinct osu!lazer mod category colours
+    let red = crate::miniview::mod_category_color("EZ");
+    let inc = crate::miniview::mod_category_color("DT");
+    let conv = crate::miniview::mod_category_color("CL");
+    let auto = crate::miniview::mod_category_color("RX");
+    let fun = crate::miniview::mod_category_color("WU");
+    let sys = crate::miniview::mod_category_color("SV2");
+    assert_ne!(red, inc);
+    assert_ne!(inc, conv);
+    assert_ne!(conv, auto);
+    assert_ne!(auto, fun);
+    assert_ne!(fun, sys);
 }
