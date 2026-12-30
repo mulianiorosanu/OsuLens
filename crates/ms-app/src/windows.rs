@@ -551,6 +551,9 @@ impl App {
         if theme::checkbox(ui, &mut self.s.auto_next, "Auto next after finishing the pick").on_hover_text("Finishing the recommended map picks the next one and copies its search, as if you pressed Next").changed() {
             self.request_save();
         }
+        if theme::checkbox(ui, &mut self.s.rate_step_05, "0.05× rate increments only").on_hover_text("Only recommend HT/DT speed modifiers in 0.05× steps (e.g. 0.85×, 1.05×) instead of 0.01× steps like 0.87× or 1.03×.").changed() {
+            self.sync_rec();
+        }
         let mut above = self.s.keep_above;
         if theme::checkbox(ui, &mut above, "Always on top").on_hover_text("Keep OsuLens and the playlist above other windows. Not above exclusive fullscreen; for that add OsuLens to tosu's in-game overlay.").changed() {
             self.s.keep_above = above;

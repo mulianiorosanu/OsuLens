@@ -432,11 +432,11 @@ impl PredModel {
     /// across calls; its owner drops a chart whenever the chart's analyses change.
     #[allow(clippy::too_many_arguments)]
     pub fn score_into(&self, choices: &mut Choices, session: &PredSession, store: &FeatStore, jobs: &[ScoreJob],
-                      selected: &[String], tuning: &crate::skills::Tuning, targets: &Targets, rates: (f64, f64), skills: bool, preference: bool, nps_weight: f64, now: f64) -> Res<()> {
+                      selected: &[String], tuning: &crate::skills::Tuning, targets: &Targets, rates: (f64, f64), rate_step: f64, skills: bool, preference: bool, nps_weight: f64, now: f64) -> Res<()> {
         let wants_special = [0, 1].map(|t| crate::skills::wants_special(selected, t));
         // SV (or one of its kinds) picked in a tree's Skills playlist: the tree's dimension it names
         let sv = [0, 1].map(|t| if skills { crate::skills::for_tree(selected, t).iter().find(|k| k.split('/').next() == Some("sv")).and_then(|k| store.trees[t].dims.iter().position(|d| d == k)) } else { None });
-        let ctx = Ctx { target: targets.main.0, rates, warm: session.warm, skills, wants_special, sv, learned: false, preference, version: store.version, nps_weight };
+        let ctx = Ctx { target: targets.main.0, rates, rate_step, warm: session.warm, skills, wants_special, sv, learned: false, preference, version: store.version, nps_weight };
         // each tree reads its own choices (`skills::SCOPES`)
         let views: Vec<Vec<String>> = (0..store.trees.len()).map(|t| crate::skills::for_tree(selected, t)).collect();
         let sel: Vec<Selection> = store.trees.iter().enumerate().map(|(i, t)| t.select_tree(selected, i, tuning)).collect();
@@ -496,12 +496,16 @@ impl PredModel {
     /// A vibro chart's rate window is where its runs land within VIBRO_PACE of the player's vibro speed; the accuracy target
     /// picks inside it (user 2026-11-17: "make the suggestions for vibro follow that rate": offered .75× and .77× to reach
     /// 96 %, played 1.0× and .9×, both at the ~84 ms a hit, 173–180 BPM, of the vibro charts taken as offered).
-    fn vibro_rates(&self, entries: &[Entry], rates: (f64, f64)) -> (f64, f64) {
+    fn vibro_rates(&self, entries: &[Entry], rates: (f64, f64), rate_step: f64) -> (f64, f64) {
         let Some(pace) = self.vibro_pace else { return rates };
         let at_one = entries.iter().filter_map(|e| e.feats.as_ref().filter(|f| f.vibro_speed > 0. && self.c.vibro_chart(f)).map(|f| f.vibro_speed / e.offer.rate)).next();
         match at_one {
             Some(s) => {
-                let (lo, hi) = (round2(VIBRO_PACE.0 * pace / s).clamp(rates.0, rates.1), round2(VIBRO_PACE.1 * pace / s).clamp(rates.0, rates.1));
+                let (mut lo, mut hi) = (round2(VIBRO_PACE.0 * pace / s).clamp(rates.0, rates.1), round2(VIBRO_PACE.1 * pace / s).clamp(rates.0, rates.1));
+                if rate_step > 0.01 + 1e-9 {
+                    lo = round2((lo / rate_step).floor() * rate_step).clamp(rates.0, rates.1);
+                    hi = round2((hi / rate_step).ceil() * rate_step).clamp(rates.0, rates.1);
+                }
                 (lo, hi.max(lo))
             }
             None => rates,
@@ -510,20 +514,20 @@ impl PredModel {
 
     /// nps.central_target.
     pub fn central_target(&self, target: f64, warm: bool) -> f64 {
-        let ctx = Ctx { target, rates: (MIN_RATE, MAX_RATE), warm, skills: false, wants_special: [[false; 2]; 2], sv: [None; 2], learned: false, preference: false, version: 0, nps_weight: 0. };
+        let ctx = Ctx { target, rates: (MIN_RATE, MAX_RATE), rate_step: 0.01, warm, skills: false, wants_special: [[false; 2]; 2], sv: [None; 2], learned: false, preference: false, version: 0, nps_weight: 0. };
         ctx.central()
     }
 
     /// nps.eligible: a prediction inside the tab's accuracy band.
     pub fn eligible(&self, p: &Prediction, target: f64) -> bool {
-        let ctx = Ctx { target, rates: (MIN_RATE, MAX_RATE), warm: false, skills: false, wants_special: [[false; 2]; 2], sv: [None; 2], learned: false, preference: false, version: 0, nps_weight: 0. };
+        let ctx = Ctx { target, rates: (MIN_RATE, MAX_RATE), rate_step: 0.01, warm: false, skills: false, wants_special: [[false; 2]; 2], sv: [None; 2], learned: false, preference: false, version: 0, nps_weight: 0. };
         ctx.eligible(p)
     }
 
     /// nps.Builder.initial_value: a known chart's density at the rate that meets the target, for analysis order.
     pub fn initial_value(&self, store: &FeatStore, job: &ScoreJob, rate: f64, session: &PredSession, target: f64) -> Res<f64> {
         let (Some(f), Some((notes, length))) = (store.feats(&job.sha, rate), store.size(&job.sha, rate)) else { return Ok(0.) };
-        let ctx = Ctx { target, rates: (MIN_RATE, MAX_RATE), warm: session.warm, skills: false, wants_special: [[false; 2]; 2], sv: [None; 2], learned: false, preference: false, version: store.version, nps_weight: 0. };
+        let ctx = Ctx { target, rates: (MIN_RATE, MAX_RATE), rate_step: 0.01, warm: session.warm, skills: false, wants_special: [[false; 2]; 2], sv: [None; 2], learned: false, preference: false, version: store.version, nps_weight: 0. };
         let p = self.predict(f, &job.key, job.bid, rate, session)?;
         let need = rate * (ctx.rate_shift(&p, ctx.central()) / p.slope).exp();
         Ok(notes / length.max(1000.) * need.min(MAX_RATE) * if need < MIN_RATE * 0.85 { 0.05 } else { 1. })
@@ -883,6 +887,7 @@ fn nearer(a: (f64, f64), other: (f64, f64), target: f64) -> bool {
 struct Ctx {
     target: f64, // the tab's accuracy target (session.acc_target)
     rates: (f64, f64), // the tab's HT/DT range: offered rates and proposals stay inside it
+    rate_step: f64,    // rate granularity (0.01 normally, or 0.05 when 0.05× increments only)
     warm: bool,
     skills: bool,
     wants_special: [[bool; 2]; 2], // per tree: [Vibro, Mash] picked in a Skills playlist
@@ -1176,8 +1181,17 @@ impl PredModel {
     #[allow(clippy::type_complexity)]
     fn score_chart(&self, ctx: &Ctx, sel: &[Selection], entries: &[Entry], key: &str, bid: Option<i64>, session: &PredSession)
                    -> Res<Option<(Option<(f64, f64)>, Option<(f64, f64, &'static str)>, Option<Prediction>, bool)>> {
-        let paced = Ctx { rates: self.vibro_rates(entries, ctx.rates), ..*ctx };
+        let paced = Ctx { rates: self.vibro_rates(entries, ctx.rates, ctx.rate_step), ..*ctx };
         let ctx = &paced;
+        let on_grid = |rate: f64| ctx.rate_step <= 0.01 + 1e-9 || ((rate / ctx.rate_step).round() * ctx.rate_step - rate).abs() < 1e-6;
+        let snap_grid = |rate: f64| {
+            let clamped = rate.clamp(ctx.rates.0, ctx.rates.1);
+            if ctx.rate_step <= 0.01 + 1e-9 {
+                round2(clamped)
+            } else {
+                round2((clamped / ctx.rate_step).round() * ctx.rate_step).clamp(ctx.rates.0, ctx.rates.1)
+            }
+        };
         let mut rated: Vec<(&Offer, &Feats, Prediction, Option<f64>)> = Vec::new();
         let mut learned = false;
         for e in entries {
@@ -1237,16 +1251,21 @@ impl PredModel {
             }
         }
         let shift = ctx.rate_shift(e, target) / slope;
-        let mut proposal = round2((r * shift.exp()).clamp(ctx.rates.0, ctx.rates.1));
+        let mut proposal = snap_grid(r * shift.exp());
         let has = |x: f64| entries.iter().any(|e| e.offer.rate == x);
-        let eligible_a = ctx.eligible(e);
+        let eligible_a = on_grid(r) && ctx.eligible(e);
         if !eligible_a && has(proposal) && shift != 0. {
-            let direction: i64 = if shift < 0. { -1 } else { 1 };
-            let mut step = if direction < 0 { (r * 100. - 1e-8).floor() as i64 } else { (r * 100. + 1e-8).ceil() as i64 };
-            while (ctx.rates.0..=ctx.rates.1).contains(&(step as f64 / 100.)) && has(step as f64 / 100.) {
+            let step_u = (ctx.rate_step * 100.).round().max(1.) as i64;
+            let direction: i64 = if shift < 0. { -step_u } else { step_u };
+            let mut step = if direction < 0 {
+                ((r * 100. - 1e-8) / step_u as f64).floor() as i64 * step_u
+            } else {
+                ((r * 100. + 1e-8) / step_u as f64).ceil() as i64 * step_u
+            };
+            while (ctx.rates.0 - 1e-9..=ctx.rates.1 + 1e-9).contains(&(step as f64 / 100.)) && has(step as f64 / 100.) {
                 step += direction;
             }
-            if (ctx.rates.0..=ctx.rates.1).contains(&(step as f64 / 100.)) {
+            if (ctx.rates.0 - 1e-9..=ctx.rates.1 + 1e-9).contains(&(step as f64 / 100.)) {
                 proposal = step as f64 / 100.;
             }
         }
@@ -1254,9 +1273,10 @@ impl PredModel {
         if let Some(acc) = anchor_missed {
             // The anchor is a rate you just missed: move from your result, not the forecast.
             let shift = ((1. - target).ln() - (1. - acc).max(1e-6).ln()) / slope;
-            proposal = round2((r * shift.exp()).clamp(ctx.rates.0, ctx.rates.1));
+            proposal = snap_grid(r * shift.exp());
             if proposal == round2(r) {
-                proposal = round2((r + if shift > 0. { 0.01 } else { -0.01 }).clamp(ctx.rates.0, ctx.rates.1));
+                let delta = ctx.rate_step.max(0.01);
+                proposal = snap_grid(r + if shift > 0. { delta } else { -delta });
             }
         }
         let mut prop = None;
@@ -1270,7 +1290,7 @@ impl PredModel {
         // at 94.9 % for a 96 % target, because the denser rate scored higher anywhere in the band). Value breaks ties.
         let mut best: Option<(usize, f64)> = None;
         for (i, &(o, _, ref e, s)) in rated.iter().enumerate() {
-            if missed(o.rate).is_some() || !ctx.eligible(e) || o.special().is_some_and(|i| !(ctx.skills && ctx.wants_special[crate::skills::tree_index(f.keys)][i])) {
+            if !on_grid(o.rate) || missed(o.rate).is_some() || !ctx.eligible(e) || o.special().is_some_and(|i| !(ctx.skills && ctx.wants_special[crate::skills::tree_index(f.keys)][i])) {
                 continue;
             }
             if let Some(v) = ctx.value(o, s, o.nps, e, e.acc_mid, o.rate, target) {
@@ -1286,7 +1306,7 @@ impl PredModel {
         if best.is_none() && ctx.skills {
             let low = ctx.band().0 - 0.1 * ctx.err();
             for (i, &(o, _, ref e, s)) in rated.iter().enumerate() {
-                if missed(o.rate).is_some() || !(LEARN_FLOOR..low).contains(&e.acc_mid) || o.special().is_some_and(|i| !ctx.wants_special[crate::skills::tree_index(f.keys)][i]) {
+                if !on_grid(o.rate) || missed(o.rate).is_some() || !(LEARN_FLOOR..low).contains(&e.acc_mid) || o.special().is_some_and(|i| !ctx.wants_special[crate::skills::tree_index(f.keys)][i]) {
                     continue;
                 }
                 if let Some(v) = ctx.value(o, s, o.nps, e, e.acc_mid, o.rate, target) {
@@ -2209,7 +2229,7 @@ mod target_tests {
     use super::*;
 
     fn ctx(target: f64, warm: bool) -> Ctx {
-        Ctx { target, rates: (MIN_RATE, MAX_RATE), warm, skills: false, wants_special: [[false; 2]; 2], sv: [None; 2], learned: false, preference: false, version: 1, nps_weight: 0. }
+        Ctx { target, rates: (MIN_RATE, MAX_RATE), rate_step: 0.01, warm, skills: false, wants_special: [[false; 2]; 2], sv: [None; 2], learned: false, preference: false, version: 1, nps_weight: 0. }
     }
 
     /// SV practice on a learned map: half to twice the target's misses (96 % → 92–98 %); others keep the narrow band.

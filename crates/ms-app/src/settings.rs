@@ -261,6 +261,7 @@ pub struct Ui {
     pub converts: HashMap<String, BTreeMap<i64, Setting>>, // tab → target keymode
     pub targets: HashMap<String, (f64, f64)>, // low = high: one target
     pub rates: HashMap<String, (f64, f64)>, // NPS and Skills HT/DT range
+    pub rate_step_05: bool, // only recommend HT/DT speed modifiers in 0.05× increments
     pub key_targets: HashMap<String, BTreeMap<i64, (f64, f64)>>, // tab → keymode → its own accuracy target (its box ticked)
     pub skill_targets: HashMap<String, (f64, f64)>, // the Skills playlist's skills' own accuracy targets
     pub pp: PpSettings,
@@ -514,6 +515,7 @@ impl Ui {
             }).collect()))).collect(),
             targets: ["nps", "skills"].into_iter().map(|m| (m.to_string(), acc_target(&v[format!("{m}_acc_target")], &v[format!("{m}_acc_range")]))).collect(),
             rates: ["nps", "skills"].into_iter().map(|m| (m.to_string(), v[format!("{m}_rates")].as_array().and_then(|a| Some(normalize_rates((a.first()?.as_f64()?, a.get(1)?.as_f64()?)))).unwrap_or(DEFAULT_RATES))).collect(),
+            rate_step_05: v["rate_step_05"].as_bool().unwrap_or(false),
             key_targets: ["nps", "skills"].into_iter().map(|m| (m.to_string(), v["key_acc_targets"][m].as_object().map_or_else(BTreeMap::new, |o| o.iter().filter_map(|(k, r)| Some((k.parse().ok().filter(|k| SUPPORTED_KEYS.contains(k))?, range(r)?))).collect()))).collect(),
             skill_targets: v["skill_acc_targets"].as_object().map_or_else(HashMap::new, |o| o.iter().filter_map(|(k, r)| Some((k.clone(), range(r)?))).collect()),
             pp: pp_settings(&v["pp_settings"]), mix: pp_mix(&v["pp_mix"]),
@@ -648,6 +650,7 @@ impl Ui {
         v["skill_on_top"] = json!(self.skill_on_top);
         v["cards"] = json!(true);
         v["black_bg"] = json!(self.black_bg);
+        v["rate_step_05"] = json!(self.rate_step_05);
         v["reset_preview_rate"] = json!(self.reset_preview_rate);
         v["keybindings"] = self.keys_bind.to_json();
         v["mini_w"] = json!(self.mini_win.0);

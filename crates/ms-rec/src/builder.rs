@@ -75,12 +75,15 @@ pub fn offerable(rate: f64, client: &str) -> bool {
     client != "stable" || STABLE_RATES.contains(&rate)
 }
 
-/// The nearest rate the client can play.
-fn snap(rate: f64, client: &str) -> f64 {
-    if client != "stable" {
-        return rate;
+/// The nearest rate the client can play (snapped to 0.05× when `step_05` is enabled).
+fn snap(rate: f64, client: &str, step_05: bool) -> f64 {
+    if client == "stable" {
+        return STABLE_RATES.into_iter().min_by(|a, b| (a / rate).ln().abs().total_cmp(&(b / rate).ln().abs())).unwrap();
     }
-    STABLE_RATES.into_iter().min_by(|a, b| (a / rate).ln().abs().total_cmp(&(b / rate).ln().abs())).unwrap()
+    if step_05 {
+        return ms_calc::py::round_digits((rate * 20.).round() / 20., 2).clamp(MIN_RATE, MAX_RATE);
+    }
+    rate
 }
 
 pub fn normalize_focus(value: f64) -> f64 {
@@ -205,6 +208,7 @@ pub struct Request {
     pub client: String,
     pub targets: Targets, // model units
     pub rates: (f64, f64), // this tab's HT/DT range
+    pub rate_step_05: bool, // snap recommended rates to 0.05× increments only
     pub keys: Vec<i64>,
     pub skills_keys: Vec<i64>,
     pub selected_skills: Vec<String>,
@@ -321,7 +325,8 @@ impl Builder {
         let selected = skills::normalize(&r.selected_skills);
         let mut memo = Choices::new(order.clone(), Forecast { calc: r.calc.clone(), predictor: r.predictor.clone(), band_z: ms_model::predict::BAND_Z });
         let jobs: Vec<ScoreJob> = order.iter().map(|s| publish_job(s, &catalog[s], &r.public)).collect();
-        r.model.score_into(&mut memo, &tables, &store, &jobs, &selected, &r.tuning, &r.targets, r.rates, r.mode == "skills", !selected.is_empty(), r.nps_weight, ms_data::store::now())
+        let step = if r.rate_step_05 { 0.05 } else { 0.01 };
+        r.model.score_into(&mut memo, &tables, &store, &jobs, &selected, &r.tuning, &r.targets, r.rates, step, r.mode == "skills", !selected.is_empty(), r.nps_weight, ms_data::store::now())
             .map_err(rusqlite::Error::InvalidParameterName)?;
         // joins the shared store: replacing it emptied another tab's loaded charts
         let mut shared = self.store.write().unwrap();
@@ -745,9 +750,10 @@ impl Builder {
         let skills_mode = r.mode == "skills";
         let selected = skills::normalize(&r.selected_skills);
         let forecast = Forecast { calc: r.calc.clone(), predictor: r.predictor.clone(), band_z: ms_model::predict::BAND_Z };
+        let step = if r.rate_step_05 { 0.05 } else { 0.01 };
         let score = |choices: &mut Choices, shas: &[String], catalog: &HashMap<String, Arc<Inst>>, store: &FeatStore, now: f64| -> std::result::Result<(), String> {
             let jobs: Vec<ScoreJob> = shas.iter().filter_map(|s| catalog.get(s).map(|i| publish_job(s, i, &r.public))).collect();
-            r.model.score_into(choices, &tables, store, &jobs, &selected, &r.tuning, &r.targets, r.rates, skills_mode, !selected.is_empty(), r.nps_weight, now)
+            r.model.score_into(choices, &tables, store, &jobs, &selected, &r.tuning, &r.targets, r.rates, step, skills_mode, !selected.is_empty(), r.nps_weight, now)
         };
         // Deterministic per-chart order spreads unplayed coverage across collections.
         let (mut unknown, mut enrich): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
@@ -816,7 +822,7 @@ impl Builder {
                 });
                 if count < 160 {
                     for (_, sha, wanted) in &front {
-                        let rate = snap(*wanted, &r.client);
+                        let rate = snap(*wanted, &r.client, r.rate_step_05);
                         if rate != *wanted {
                             refined.push((sha.clone(), *wanted)); // the frontier stops offering a rate this client lacks
                         }
@@ -880,7 +886,7 @@ impl Builder {
                 let twice: HashSet<&str> = refined_counts.iter().filter(|x| *x.1 >= 2).map(|x| x.0.as_str()).chain(bad.keys().map(String::as_str)).collect();
                 let rest: Vec<(String, f64)> = {
                     let store = self.store.read().unwrap();
-                    memo.slot_proposals(&twice, r.rates).into_iter().map(|(sha, rate)| (sha, snap(rate, &r.client))).filter(|(sha, rate)| !store.has_rate(sha, *rate)).take(256).collect()
+                    memo.slot_proposals(&twice, r.rates).into_iter().map(|(sha, rate)| (sha, snap(rate, &r.client, r.rate_step_05))).filter(|(sha, rate)| !store.has_rate(sha, *rate)).take(256).collect()
                 };
                 drop(twice);
                 if rest.is_empty() {

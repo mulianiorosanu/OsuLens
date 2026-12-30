@@ -253,9 +253,10 @@ impl ChoiceList {
 
     /// The worker's prepared pool: choices of `keys` at an offered rate whose chart is still here (a website
     /// chart, or installed and in `local_shas`).
-    pub fn prepare(self: &Arc<Self>, keys: &[i64], rates: (f64, f64), local_shas: &dyn Fn(&str) -> bool) -> Prepared {
+    pub fn prepare(self: &Arc<Self>, keys: &[i64], rates: (f64, f64), rate_step_05: bool, local_shas: &dyn Fn(&str) -> bool) -> Prepared {
+        let on_step = |r: f64| !rate_step_05 || ((r * 20.).round() / 20. - r).abs() < 1e-6;
         let kept: Vec<usize> = self.items.iter().enumerate()
-            .filter(|(_, c)| !(c.installed && !local_shas(&c.sha)) && keys.contains(&c.keys) && (rates.0 - 1e-6..=rates.1 + 1e-6).contains(&c.rate))
+            .filter(|(_, c)| !(c.installed && !local_shas(&c.sha)) && keys.contains(&c.keys) && (rates.0 - 1e-6..=rates.1 + 1e-6).contains(&c.rate) && on_step(c.rate))
             .map(|x| x.0).collect();
         let by_identity = kept.iter().map(|&i| (self.items[i].identity(), i)).collect();
         let thin = kept.iter().map(|&i| &self.items[i]).filter(|c| c.learning).map(|c| (c.keys, c.matched.first().cloned().unwrap_or_default())).collect();
@@ -1024,7 +1025,7 @@ mod list_tests {
         for (slot, c) in memo.slots.iter_mut().zip(rows) {
             *slot = Some((Some(Arc::new(c)), None));
         }
-        Arc::new(memo.snapshot()).prepare(keys, (crate::predict::MIN_RATE, crate::predict::MAX_RATE), &|_| true)
+        Arc::new(memo.snapshot()).prepare(keys, (crate::predict::MIN_RATE, crate::predict::MAX_RATE), false, &|_| true)
     }
 
     struct Ask {

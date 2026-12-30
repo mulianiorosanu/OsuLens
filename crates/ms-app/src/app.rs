@@ -336,7 +336,7 @@ impl App {
         let s = &self.s;
         self.q.put(Task::Configure(Box::new(Config {
             mode: s.mode.clone(), keys: s.keys.clone(), action: s.next_action.clone(), revision: self.revision, practice_skills: Some(s.practice.clone()), nps_focus: Some(s.nps_focus),
-            acc_targets: s.targets.clone(), rates: s.rates.clone(), key_targets: s.key_targets.clone(), skill_targets: Some(s.skill_targets.clone()), web_bias: s.web_bias.clone(), web_weighted: s.web_weighted.clone(), key_weights: s.key_weights.clone(), by_count: s.by_count.clone(), converts: s.converts.clone(), pp_settings: Some(s.pp.clone()), pp_mix: Some(s.mix.clone()), skills_focus: Some(s.skills_focus), skills_mix: Some(s.skills_mix.clone()), skill_weights: Some(s.skill_weights.clone()), skill_tuning: Some(s.skill_tuning()),
+            acc_targets: s.targets.clone(), rates: s.rates.clone(), rate_step_05: Some(s.rate_step_05), key_targets: s.key_targets.clone(), skill_targets: Some(s.skill_targets.clone()), web_bias: s.web_bias.clone(), web_weighted: s.web_weighted.clone(), key_weights: s.key_weights.clone(), by_count: s.by_count.clone(), converts: s.converts.clone(), pp_settings: Some(s.pp.clone()), pp_mix: Some(s.mix.clone()), skills_focus: Some(s.skills_focus), skills_mix: Some(s.skills_mix.clone()), skill_weights: Some(s.skill_weights.clone()), skill_tuning: Some(s.skill_tuning()),
         })));
         self.request_save();
     }

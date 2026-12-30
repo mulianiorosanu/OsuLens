@@ -67,6 +67,7 @@ pub struct Config {
     pub skills_mix: Option<PpMix>,
     pub acc_targets: std::collections::HashMap<String, (f64, f64)>, // low = high: one target
     pub rates: std::collections::HashMap<String, (f64, f64)>, // NPS and Skills HT/DT ranges
+    pub rate_step_05: Option<bool>, // snap recommended HT/DT rates to 0.05× increments only
     pub key_targets: std::collections::HashMap<String, BTreeMap<i64, (f64, f64)>>, // tab → keymode → its own accuracy target
     pub skill_targets: Option<std::collections::HashMap<String, (f64, f64)>>, // the Skills playlist's skills' own
     pub web_bias: std::collections::HashMap<String, f64>,
@@ -370,6 +371,7 @@ pub struct Worker {
     skill_tuning: skills::Tuning,
     acc_targets: std::collections::HashMap<&'static str, (f64, f64)>,
     rates: std::collections::HashMap<&'static str, (f64, f64)>,
+    rate_step_05: bool,
     key_targets: std::collections::HashMap<&'static str, BTreeMap<i64, (f64, f64)>>,
     skill_targets: std::collections::HashMap<String, (f64, f64)>,
     pp_mix: PpMix,
@@ -530,7 +532,7 @@ impl Worker {
             keys: [("pp", SUPPORTED_KEYS.collect()), ("nps", vec![7]), ("skills", vec![7])].into_iter().collect(),
             target: None, targets: Default::default(), playlists: empty(), parked: Vec::new(), nps_focus: 0.5, skills_focus: 0., skills_mix: PpMix { on: false, ..PpMix::default() }, web_bias: [("nps", 0.5), ("skills", 0.5)].into_iter().collect(), skill_weights: Default::default(), skill_tuning: Default::default(), web_weighted: [("nps", true), ("skills", true)].into_iter().collect(), key_weights: Default::default(), by_count: Default::default(),
             converts: [("nps", BTreeMap::new()), ("skills", BTreeMap::new())].into_iter().collect(), mix_logged: HashMap::default(), ahead: None, convert_turn: Arc::new(AtomicU64::new(0)),
-            acc_targets: [("nps", (DEFAULT_TARGET, DEFAULT_TARGET)), ("skills", (DEFAULT_TARGET, DEFAULT_TARGET))].into_iter().collect(), rates: [("nps", builder::DEFAULT_RATES), ("skills", builder::DEFAULT_RATES)].into_iter().collect(), key_targets: Default::default(), skill_targets: Default::default(), pp_mix: PpMix::default(), settings: PpSettings::default(), practice_skills: Vec::new(),
+            acc_targets: [("nps", (DEFAULT_TARGET, DEFAULT_TARGET)), ("skills", (DEFAULT_TARGET, DEFAULT_TARGET))].into_iter().collect(), rates: [("nps", builder::DEFAULT_RATES), ("skills", builder::DEFAULT_RATES)].into_iter().collect(), rate_step_05: false, key_targets: Default::default(), skill_targets: Default::default(), pp_mix: PpMix::default(), settings: PpSettings::default(), practice_skills: Vec::new(),
             states: [("nps", ListState::default()), ("skills", ListState::default())].into_iter().collect(), restored: HashSet::new(),
             shown, session_cache: None, events_cache: None, taste_cache: (None, HashMap::default()), nps_pool: HashMap::default(), sel: (None, None, None), loading: None, learning: Arc::default(), first_import, refresh_queued: false, rest_pending: false, running: None, last_yield: (Instant::now(), None), held: None,
             refit_due: false, refit_running: false, refit_again: false, last_refit: now(), last_idle_check: Instant::now(), nps_requested: Instant::now(), clock_due: true, replay_due: Some(Instant::now() + Duration::from_secs(10)),
@@ -1168,7 +1170,7 @@ impl Worker {
     fn prepared(&self, mode: &'static str) -> (ListState, Prepared) {
         let st = self.states[mode].clone();
         let shas = self.local_shas();
-        let p = st.candidates.prepare(&self.keys[mode], self.rate_range(mode), &|s| shas.contains(s));
+        let p = st.candidates.prepare(&self.keys[mode], self.rate_range(mode), self.rate_step_05, &|s| shas.contains(s));
         (st, p)
     }
 
@@ -1554,7 +1556,7 @@ impl Worker {
         let rec = self.rec.as_ref().unwrap();
         let view = n.view.clone();
         Ok(Request { model: rec.r.fitted.display.as_ref().map_or_else(|| rec.r.fitted.pp.model.clone(), |d| d.model.clone()), tables_for: Arc::new(move |k| view.tables(k)), session: n.session.clone(),
-                     public: rec.public.clone(), calc: CALC_ID.to_string(), predictor: PREDICTOR_ID.to_string(), client: self.shown.client.clone(), targets: self.targets(mode), rates: self.rate_range(mode), keys: self.keys["nps"].clone(),
+                     public: rec.public.clone(), calc: CALC_ID.to_string(), predictor: PREDICTOR_ID.to_string(), client: self.shown.client.clone(), targets: self.targets(mode), rates: self.rate_range(mode), rate_step_05: self.rate_step_05, keys: self.keys["nps"].clone(),
                      skills_keys: self.keys["skills"].clone(), selected_skills: self.practice_skills.clone(), tuning: self.skill_tuning.clone(), converts: self.converts.get(key_mode(mode)).map_or_else(Vec::new, |s| converts::pairs(s, &self.keys[key_mode(mode)])), mode: mode.to_string(),
                      nps_weight: if key_mode(mode) == "skills" { self.skills_focus.max(0.) } else { 0. }, revision: self.local_request, generation: self.generation })
     }
@@ -1828,6 +1830,13 @@ impl Worker {
                 retarget = true;
                 self.playlists.insert(m, Vec::new());
             }
+        }
+        if let Some(step_05) = c.rate_step_05.filter(|&v| v != self.rate_step_05) {
+            self.rate_step_05 = step_05;
+            retarget = true;
+            self.playlists.insert("nps", Vec::new());
+            self.playlists.insert("skills", Vec::new());
+            self.parked.clear();
         }
         for (m, value) in &c.key_targets {
             let (m, value) = (key_mode(m), value.iter().map(|(k, t)| (*k, builder::normalize_target(*t))).collect::<BTreeMap<i64, (f64, f64)>>());
@@ -2304,13 +2313,24 @@ impl Worker {
             }
             Ok(w.rec.as_ref().unwrap().expected(&w.db, &f, &sha, &chart, c.bid, rate, &n, local.as_deref()).map(|e| (Arc::new(f), e)))
         };
+        let step_05 = self.rate_step_05;
+        let step = if step_05 { 0.05 } else { 0.01 };
+        let snap_rate = |r: f64| -> f64 {
+            let clamped = r.clamp(lo, hi);
+            if step_05 {
+                ms_calc::py::round_digits((clamped * 20.).round() / 20., 2).clamp(lo, hi)
+            } else {
+                ms_calc::py::round_digits(clamped, 2)
+            }
+        };
         let mut tried: Vec<(f64, Arc<ms_model::predict::Feats>, crate::engine::Expected)> = Vec::new();
-        let Some((f, e)) = at(self, c.rate)? else { return Ok(()) };
+        let start_rate = snap_rate(c.rate);
+        let Some((f, e)) = at(self, start_rate)? else { return Ok(()) };
         let target = {
             let model = self.rec.as_ref().unwrap().model();
             model.central_target(c.target.unwrap_or(n.target), n.view.warm_flag)
         };
-        tried.push((c.rate, f, e));
+        tried.push((start_rate, f, e));
         let gap = |acc: f64| (1. - acc).max(1e-6).ln() - (1. - target).ln();
         let off = |e: &crate::engine::Expected| (e.shown.acc_mid - target).abs();
         let mut slope = tried.first().map_or(c.pred.slope, |t| t.2.shown.slope).clamp(0.5, 8.);
@@ -2326,17 +2346,17 @@ impl Worker {
                     slope = s.min(8.);
                 }
             }
-            let next = ms_calc::py::round_digits((r * (-g / slope).exp()).clamp(lo, hi), 2);
+            let next = snap_rate(r * (-g / slope).exp());
             if tried.iter().any(|t| t.0 == next) {
                 break;
             }
             let Some((f, e)) = at(self, next)? else { break };
             tried.push((next, f, e));
         }
-        // Step 0.01 at a time until both neighbours of the best are no nearer the target.
+        // Step one grid increment (0.01 or 0.05) at a time until both neighbours of the best are no nearer the target.
         while let Some(best) = tried.iter().min_by(|a, b| off(&a.2).total_cmp(&off(&b.2))).map(|t| t.0) {
             let mut grew = false;
-            for next in [best - 0.01, best + 0.01].map(|r| ms_calc::py::round_digits(r, 2)) {
+            for next in [best - step, best + step].map(|r| ms_calc::py::round_digits(r, 2)) {
                 if (lo - 1e-9..=hi + 1e-9).contains(&next) && !tried.iter().any(|t| t.0 == next) {
                     if let Some((f, e)) = at(self, next)? {
                         tried.push((next, f, e));

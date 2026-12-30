@@ -533,6 +533,11 @@ impl App {
             self.s.rates.insert(mode.to_string(), normalize_rates(v));
             self.sync_rec();
         }
+        let mut step_05 = self.s.rate_step_05;
+        if switch(ui, "0.05× rate increments only", &mut step_05, Some("Only recommend HT/DT speed modifiers in 0.05× steps (e.g. 0.85×, 1.05×) instead of 0.01× steps like 0.87× or 1.03×.")) {
+            self.s.rate_step_05 = step_05;
+            self.sync_rec();
+        }
     }
 
     /// How often this tab suggests website maps (maps you don't have) next to your own. Set before any is downloaded too:

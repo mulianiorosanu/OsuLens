@@ -598,6 +598,24 @@ fn a_one_rate_range_offers_only_that_rate() {
 }
 
 #[test]
+fn rate_step_05_keeps_builder_and_aim_on_005_grid() {
+    let mut l = live("step05", 240, busy(false));
+    let on_grid = |r: f64| ((r * 20.).round() / 20. - r).abs() < 1e-6;
+    l.w.t_configure(Config { rate_step_05: Some(true), ..configure("nps", 1) }).unwrap();
+    let (_, updates) = built(&mut l, "nps", |_| {});
+    let refs = last_ready(&updates).candidates.restart_refs();
+    assert!(!refs.is_empty());
+    assert!(refs.iter().all(|(_, rate)| on_grid(*rate)), "builder emitted off-grid rates: {refs:?}");
+    // Aiming an off-grid pick snaps it back onto the 0.05× grid.
+    let list = fresh_list(&mut l);
+    let mut pick = list.iter().find(|c| c.rate + 0.13 <= builder::DEFAULT_RATES.1).cloned().expect("a pick");
+    pick.rate = ((pick.rate + 0.13) * 100.).round() / 100.;
+    pick.var = crate::catalog::rate_label(pick.rate);
+    l.w.aim(&mut pick, "nps").unwrap();
+    assert!(on_grid(pick.rate), "aim produced off-grid rate {:.2}×", pick.rate);
+}
+
+#[test]
 fn a_restart_keeps_the_saved_lists_converts() {
     let mut l = live("restart-converts", 240, busy(false));
     let saved = l.w.states["nps"].catalog.keys().next().unwrap().clone();
