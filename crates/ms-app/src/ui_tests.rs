@@ -1316,7 +1316,10 @@ fn mini_window_shows_msd_length_reform_isor_title_diff_ln_and_live_pp() {
         in_play: true,
         hits: Some(lp),
     });
-    h.step();
+    for _ in 0..10 {
+        h.state_mut().mini_anim.rewind_clock(std::time::Duration::from_millis(50));
+        h.step();
+    }
     h.get_by_label("LIVE");
     h.get_by_label("384 pp");
     h.get_by_label("97.82%");
@@ -1359,7 +1362,10 @@ fn mini_window_shows_msd_length_reform_isor_title_diff_ln_and_live_pp() {
         in_play: false,
         hits: Some(res_lp),
     });
-    h.step();
+    for _ in 0..10 {
+        h.state_mut().mini_anim.rewind_clock(std::time::Duration::from_millis(50));
+        h.step();
+    }
     h.get_by_label("PLAY");
     h.get_by_label("462 pp");
     h.get_by_label("98.40%");
@@ -1830,4 +1836,140 @@ fn mini_window_full_ln_japanese_stage_stays_single_line_and_unclipped() {
             h.state().mini_need_h
         );
     }
+}
+
+#[test]
+fn mini_window_animates_smoothly_between_song_select_and_result_screen() {
+    let ctx = egui::Context::default();
+    let mut a = app(prefs(), &ctx);
+    let path = PathBuf::from("matt_silver.osu");
+    a.obs.path = Some(path.clone());
+    a.shown = Some(Selected {
+        path: path.clone(),
+        rate: 1.02,
+        mods: "DT".into(),
+        result: Ok(mock_analysis_4k(path.clone(), "rice", 0.0)),
+    });
+    a.live_pp = Some(crate::live_pp::LivePpSnapshot {
+        path: path.clone(),
+        rate: 1.02,
+        mods_bits: 64,
+        lazer: true,
+        is_mania: true,
+        stars: 5.05,
+        ss_pp: 274.0,
+        pp_98: 246.0,
+        pp_95: 205.0,
+        live_pp: None,
+        if_fc_pp: None,
+        live_acc: None,
+        in_play: false,
+        hits: None,
+    });
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(571. / 1.1, 294. / 1.1))
+        .allow_missing_glyphs()
+        .with_context_setup(crate::theme::apply)
+        .build_ui_state(
+            |ui, a: &mut App| {
+                let size = ui.ctx().input(|i| i.content_rect().size());
+                crate::theme::scaled(ui, a.mini_scale(size));
+                let m = crate::theme::px(8.) as i8;
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().inner_margin(m))
+                    .show(ui, |ui| a.mini_ui(ui));
+            },
+            a,
+        );
+    // Initial Song Select frame starts settled with no strip
+    h.step();
+    assert_eq!(h.state().mini_anim.strip_t, 0.0);
+    assert!(!h.state().mini_anim.is_animating(false, h.state().live_pp.as_ref()));
+    h.get_by_label("274 pp");
+
+    // Transition into Result screen: strip expands smoothly and PP glides 274 -> 85
+    let res_lp = crate::watcher::LivePlay {
+        in_play: false,
+        geki: 861,
+        n300: 627,
+        katu: 305,
+        n100: 58,
+        n50: 21,
+        misses: 55,
+        max_combo: 410,
+        time_ms: f64::INFINITY,
+        ..Default::default()
+    };
+    h.state_mut().live_pp = Some(crate::live_pp::LivePpSnapshot {
+        path: path.clone(),
+        rate: 1.02,
+        mods_bits: 64,
+        lazer: true,
+        is_mania: true,
+        stars: 5.05,
+        ss_pp: 274.0,
+        pp_98: 246.0,
+        pp_95: 205.0,
+        live_pp: Some(85.0),
+        if_fc_pp: Some(85.0),
+        live_acc: Some(88.23),
+        in_play: false,
+        hits: Some(res_lp),
+    });
+    h.state_mut().mini_anim.rewind_clock(std::time::Duration::from_millis(40));
+    h.step();
+    h.state_mut().mini_anim.rewind_clock(std::time::Duration::from_millis(45));
+    h.step();
+    let mid_t = h.state().mini_anim.strip_t;
+    let mid_pp = h.state().mini_anim.disp_pp.unwrap();
+    assert!(mid_t > 0.0 && mid_t < 1.0, "strip should animate smoothly in: strip_t={mid_t}");
+    assert!(mid_pp > 85.0 && mid_pp < 274.0, "PP should glide smoothly from 274 to 85: disp_pp={mid_pp}");
+    assert!(h.state().mini_anim.is_animating(true, h.state().live_pp.as_ref()));
+
+    // Settle onto Result screen
+    for _ in 0..10 {
+        h.state_mut().mini_anim.rewind_clock(std::time::Duration::from_millis(50));
+        h.step();
+    }
+    assert_eq!(h.state().mini_anim.strip_t, 1.0);
+    assert!(!h.state().mini_anim.is_animating(true, h.state().live_pp.as_ref()));
+    h.get_by_label("85 pp");
+    h.get_by_label("861 / 627 / 305 / 58 / 21 / 55");
+
+    // Transition back to Song Select: strip collapses smoothly while keeping cached hits visible
+    h.state_mut().live_pp = Some(crate::live_pp::LivePpSnapshot {
+        path,
+        rate: 1.02,
+        mods_bits: 64,
+        lazer: true,
+        is_mania: true,
+        stars: 5.05,
+        ss_pp: 274.0,
+        pp_98: 246.0,
+        pp_95: 205.0,
+        live_pp: None,
+        if_fc_pp: None,
+        live_acc: None,
+        in_play: false,
+        hits: None,
+    });
+    h.state_mut().mini_anim.rewind_clock(std::time::Duration::from_millis(40));
+    h.step();
+    h.state_mut().mini_anim.rewind_clock(std::time::Duration::from_millis(45));
+    h.step();
+    let back_t = h.state().mini_anim.strip_t;
+    let back_pp = h.state().mini_anim.disp_pp.unwrap();
+    assert!(back_t > 0.0 && back_t < 1.0, "strip should animate smoothly out: strip_t={back_t}");
+    assert!(back_pp > 85.0 && back_pp < 274.0, "PP should glide smoothly back to 274: disp_pp={back_pp}");
+    h.get_by_label("861 / 627 / 305 / 58 / 21 / 55");
+
+    // Settle back onto Song Select: strip unmounts and idle repaints stop
+    for _ in 0..10 {
+        h.state_mut().mini_anim.rewind_clock(std::time::Duration::from_millis(50));
+        h.step();
+    }
+    assert_eq!(h.state().mini_anim.strip_t, 0.0);
+    assert!(!h.state().mini_anim.is_animating(false, h.state().live_pp.as_ref()));
+    assert!(h.query_by_label("861 / 627 / 305 / 58 / 21 / 55").is_none());
+    h.get_by_label("274 pp");
 }

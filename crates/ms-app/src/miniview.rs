@@ -11,6 +11,176 @@ use eframe::egui::{
     Align, Color32, CornerRadius, FontFamily, FontId, Layout, RichText, Sense, Shape, Stroke, Ui,
     Vec2,
 };
+use std::path::PathBuf;
+use std::time::Instant;
+
+const STRIP_ANIM_SECS: f32 = 0.24;
+const PP_ANIM_SECS: f32 = 0.24;
+
+fn ease_out_cubic(t: f32) -> f32 {
+    let u = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - u * u * u
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MiniPpMode {
+    #[default]
+    None,
+    MapSs,
+    Live,
+    Result,
+}
+
+/// Smooth transition state for the Mini HUD when switching between song select, live play, and results.
+#[derive(Clone, Debug)]
+pub struct MiniAnim {
+    initialized: bool,
+    last_frame: Option<Instant>,
+    pub strip_t: f32,
+    last_strip: Option<(crate::watcher::LivePlay, bool, f64)>,
+    strip_h_unscaled: f32,
+    pp_mode: MiniPpMode,
+    pub pp_t: f32,
+    pub disp_pp: Option<f64>,
+    from_stops: [Color32; 2],
+    to_stops: [Color32; 2],
+    last_path: Option<PathBuf>,
+}
+
+impl Default for MiniAnim {
+    fn default() -> Self {
+        Self {
+            initialized: false,
+            last_frame: None,
+            strip_t: 0.0,
+            last_strip: None,
+            strip_h_unscaled: 28.0,
+            pp_mode: MiniPpMode::None,
+            pp_t: 1.0,
+            disp_pp: None,
+            from_stops: [ACCENT, Color32::from_rgb(0x7c, 0xb8, 0xff)],
+            to_stops: [ACCENT, Color32::from_rgb(0x7c, 0xb8, 0xff)],
+            last_path: None,
+        }
+    }
+}
+
+impl MiniAnim {
+    fn target_pp_state(snap: Option<&LivePpSnapshot>) -> (MiniPpMode, Option<f64>, [Color32; 2]) {
+        match snap {
+            Some(s) => match s.live_pp {
+                Some(live_pp) if s.in_play => (MiniPpMode::Live, Some(live_pp), [PURPLE, ACCENT]),
+                Some(live_pp) => (MiniPpMode::Result, Some(live_pp), [Color32::from_rgb(0xff, 0xe0, 0x82), CONVERT]),
+                None => (MiniPpMode::MapSs, Some(s.ss_pp), [ACCENT, Color32::from_rgb(0x7c, 0xb8, 0xff)]),
+            },
+            None => (MiniPpMode::None, None, [DIM, DIM]),
+        }
+    }
+
+    pub fn current_stops(&self) -> [Color32; 2] {
+        let e = ease_out_cubic(self.pp_t);
+        [
+            self.from_stops[0].lerp_to_gamma(self.to_stops[0], e),
+            self.from_stops[1].lerp_to_gamma(self.to_stops[1], e),
+        ]
+    }
+
+    pub fn strip_ease(&self) -> f32 {
+        ease_out_cubic(self.strip_t)
+    }
+
+    pub fn pp_ease(&self) -> f32 {
+        ease_out_cubic(self.pp_t)
+    }
+
+    pub fn is_animating(&self, has_strip: bool, snap: Option<&LivePpSnapshot>) -> bool {
+        let target_strip = if has_strip { 1.0 } else { 0.0 };
+        let (_, target_pp, _) = Self::target_pp_state(snap);
+        (self.strip_t - target_strip).abs() > 1e-3
+            || self.pp_t < 0.999
+            || matches!((self.disp_pp, target_pp), (Some(c), Some(t)) if (t - c).abs() >= 0.35)
+    }
+
+    /// Advance transition timers for one Mini HUD frame.
+    pub fn step(
+        &mut self,
+        now: Instant,
+        snap: Option<&LivePpSnapshot>,
+        live_strip: Option<(&crate::watcher::LivePlay, bool, f64)>,
+        current_path: Option<&PathBuf>,
+    ) {
+        let target_strip = if live_strip.is_some() { 1.0 } else { 0.0 };
+        if let Some((lp, is_mania, rate)) = live_strip {
+            self.last_strip = Some((lp.clone(), is_mania, rate));
+        }
+        let (mode, target_pp, target_stops) = Self::target_pp_state(snap);
+
+        if !self.initialized {
+            self.initialized = true;
+            self.last_frame = Some(now);
+            self.strip_t = target_strip;
+            self.pp_mode = mode;
+            self.pp_t = 1.0;
+            self.disp_pp = target_pp;
+            self.from_stops = target_stops;
+            self.to_stops = target_stops;
+            self.last_path = current_path.cloned();
+            if target_strip == 0.0 {
+                self.last_strip = None;
+            }
+            return;
+        }
+
+        let raw_dt = self.last_frame.map_or(0.0, |p| now.saturating_duration_since(p).as_secs_f32());
+        self.last_frame = Some(now);
+        let same_map = current_path.is_some() && current_path == self.last_path.as_ref();
+        self.last_path = current_path.cloned();
+
+        // Smoothly expand / collapse the live telemetry strip without jumping after an idle stretch
+        let strip_starting = (target_strip - self.strip_t).abs() > 0.99;
+        let dt_strip = if strip_starting { raw_dt.min(0.016) } else { raw_dt.min(0.05) };
+        if target_strip > self.strip_t {
+            self.strip_t = (self.strip_t + dt_strip / STRIP_ANIM_SECS).min(1.0);
+        } else if target_strip < self.strip_t {
+            self.strip_t = (self.strip_t - dt_strip / STRIP_ANIM_SECS).max(0.0);
+        }
+        if self.strip_t <= 0.0 && target_strip == 0.0 {
+            self.last_strip = None;
+        }
+
+        // Cross-blend hero PP gradient & fade eyebrow / sub-line on phase switches
+        let mode_changed = mode != self.pp_mode;
+        if mode_changed {
+            self.from_stops = self.current_stops();
+            self.to_stops = target_stops;
+            self.pp_mode = mode;
+            self.pp_t = 0.0;
+        } else if self.pp_t < 1.0 {
+            self.pp_t = (self.pp_t + raw_dt.min(0.05) / PP_ANIM_SECS).min(1.0);
+        }
+
+        // Glide displayed PP smoothly when switching modes on the same map; snap on a new map
+        match (self.disp_pp, target_pp) {
+            (Some(cur), Some(tgt)) if same_map => {
+                if (tgt - cur).abs() < 0.35 {
+                    self.disp_pp = Some(tgt);
+                } else {
+                    let dt_pp = if mode_changed { raw_dt.min(0.016) } else { raw_dt.min(0.05) };
+                    let alpha = 1.0 - (-f64::from(dt_pp) * 18.0).exp();
+                    self.disp_pp = Some(cur + (tgt - cur) * alpha);
+                }
+            }
+            (_, tgt) => self.disp_pp = tgt,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn rewind_clock(&mut self, delta: std::time::Duration) {
+        if let Some(t) = self.last_frame {
+            self.last_frame = t.checked_sub(delta).or(Some(t));
+        }
+    }
+}
 
 /// Smooth Etterna/MSD colour spectrum for the big MSD hero number.
 pub fn msd_colours(msd: f64) -> Vec<Color32> {
@@ -121,8 +291,9 @@ fn paint_stylized_galley(
 ) {
     let painter = ui.painter();
     let atlas = ui.fonts_mut(|f| f.font_image_size());
-    let glow_col = stops.last().copied().unwrap_or(ACCENT).gamma_multiply(0.18);
-    let shadow_col = Color32::from_black_alpha(205);
+    let op = ui.opacity();
+    let glow_col = stops.last().copied().unwrap_or(ACCENT).gamma_multiply(0.18 * op);
+    let shadow_col = Color32::from_black_alpha((205.0 * op).round() as u8);
     let shadow_off = Vec2::new(px(1.3), px(2.0));
 
     for row in &galley.rows {
@@ -169,7 +340,7 @@ fn paint_stylized_galley(
             } else {
                 base.lerp_to_gamma(Color32::from_rgb(0x10, 0x10, 0x18), (fy - 0.45) * 0.14)
             };
-            v.color = glossy;
+            v.color = if op < 1.0 { glossy.gamma_multiply(op) } else { glossy };
         }
         painter.add(Shape::mesh(fill));
     }
@@ -563,7 +734,7 @@ fn build_kv_job(key: &str, val: &str, val_color: Color32, sz: f32) -> LayoutJob 
 
 /// Compact live telemetry bar shown during gameplay (and held on the results screen):
 /// colour-coded judgements + live UR + MA ratio (mania) / max combo (standard).
-fn render_live_strip(ui: &mut Ui, lp: &crate::watcher::LivePlay, is_mania: bool, rate: f64) {
+fn render_live_strip(ui: &mut Ui, lp: &crate::watcher::LivePlay, is_mania: bool, rate: f64) -> egui::Response {
     let sz = theme::small() * 0.94;
     let judg_job = build_judgements_job(lp, is_mania, sz);
     let judg_tip = if is_mania {
@@ -664,7 +835,56 @@ fn render_live_strip(ui: &mut Ui, lp: &crate::watcher::LivePlay, is_mania: bool,
                 });
             });
         }
-    });
+    }).response
+}
+
+/// Render the live/result telemetry strip with smooth height expansion/collapse, clipping, and fade.
+fn render_animated_live_strip(
+    ui: &mut Ui,
+    anim: &mut MiniAnim,
+    live_strip: Option<(&crate::watcher::LivePlay, bool, f64)>,
+) {
+    let ease = anim.strip_ease();
+    if ease <= 0.001 {
+        return;
+    }
+    let payload = live_strip
+        .map(|(lp, m, r)| (lp.clone(), m, r))
+        .or_else(|| anim.last_strip.clone());
+    let Some((lp, is_mania, rate)) = payload else {
+        return;
+    };
+    let s = theme::scale().max(0.01);
+    if ease >= 0.999 {
+        ui.add_space(px(1.0));
+        let r = render_live_strip(ui, &lp, is_mania, rate);
+        let h_unscaled = r.rect.height() / s;
+        if h_unscaled > 12.0 {
+            anim.strip_h_unscaled = h_unscaled.clamp(18.0, 96.0);
+        }
+        return;
+    }
+    ui.add_space(px(1.0) * ease);
+    let full_h = (anim.strip_h_unscaled * s).max(px(22.0));
+    let vis_h = (full_h * ease).max(1.0);
+    let (clip_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), vis_h), Sense::hover());
+    let slide_y = -px(5.0) * (1.0 - ease);
+    let child_rect = egui::Rect::from_min_size(
+        egui::pos2(clip_rect.left(), clip_rect.top() + slide_y),
+        Vec2::new(clip_rect.width(), full_h.max(px(64.0))),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(child_rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    child.set_clip_rect(clip_rect.intersect(ui.clip_rect()));
+    child.multiply_opacity(ease);
+    let r = render_live_strip(&mut child, &lp, is_mania, rate);
+    let h_unscaled = r.rect.height() / s;
+    if h_unscaled > 12.0 {
+        anim.strip_h_unscaled = h_unscaled.clamp(18.0, 96.0);
+    }
 }
 
 /// osu!lazer mod category colour (`OsuColour.ForModType`) for an uppercase mod acronym.
@@ -872,14 +1092,17 @@ impl App {
                 return;
             };
             let tip = pp_tooltip(snap);
+            let pp_ease = self.mini_anim.pp_ease();
+            let stops = self.mini_anim.current_stops();
             if let Some(live_pp) = snap.live_pp {
-                let (stops, badge, pill_col, with_dot) = if snap.in_play {
-                    ([PURPLE, ACCENT], "LIVE", PURPLE, true)
+                let (badge, pill_col, with_dot) = if snap.in_play {
+                    ("LIVE", PURPLE, true)
                 } else {
-                    ([Color32::from_rgb(0xff, 0xe0, 0x82), CONVERT], "PLAY", CONVERT, false)
+                    ("PLAY", CONVERT, false)
                 };
                 // Visually reads: "97.82%  [● LIVE]" flush against the right edge
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::right_to_left(Align::Center), |ui| {
+                    ui.multiply_opacity(pp_ease);
                     ui.spacing_mut().item_spacing.x = px(5.0);
                     status_pill(ui, badge, pill_col, with_dot).on_hover_text(&tip);
                     if let Some(acc) = snap.live_acc {
@@ -889,7 +1112,8 @@ impl App {
                 });
 
                 // Big stylized live PP readout ("384 pp"), same hero size as MSD so baselines align
-                let pp_int = format!("{live_pp:.0}");
+                let shown_pp = self.mini_anim.disp_pp.unwrap_or(live_pp);
+                let pp_int = format!("{shown_pp:.0}");
                 stylized_hero(
                     ui,
                     &pp_int,
@@ -907,35 +1131,39 @@ impl App {
                 } else {
                     None
                 };
-                if let Some((dan_txt, dan_tip)) = play_dan {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(dan_txt)
-                                .font(FontId::new(theme::small(), FontFamily::Name("bold".into())))
-                                .color(CONVERT),
+                ui.scope(|ui| {
+                    ui.multiply_opacity(pp_ease);
+                    if let Some((dan_txt, dan_tip)) = play_dan {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(dan_txt)
+                                    .font(FontId::new(theme::small(), FontFamily::Name("bold".into())))
+                                    .color(CONVERT),
+                            )
+                            .truncate(),
                         )
-                        .truncate(),
-                    )
-                    .on_hover_text(format!("{dan_tip}\n\n{tip}"));
-                } else {
-                    let sub = match (snap.in_play, snap.if_fc_pp) {
-                        (true, Some(proj)) if misses > 0 => format!("→ {proj:.0}pp · {misses}x"),
-                        (true, Some(proj)) => format!("→ {proj:.0}pp · FC"),
-                        _ => format!("SS {:.0}pp", snap.ss_pp),
-                    };
-                    ui.add(egui::Label::new(RichText::new(sub).size(theme::small()).color(DIM)).truncate())
-                        .on_hover_text(&tip);
-                }
+                        .on_hover_text(format!("{dan_tip}\n\n{tip}"));
+                    } else {
+                        let sub = match (snap.in_play, snap.if_fc_pp) {
+                            (true, Some(proj)) if misses > 0 => format!("→ {proj:.0}pp · {misses}x"),
+                            (true, Some(proj)) => format!("→ {proj:.0}pp · FC"),
+                            _ => format!("SS {:.0}pp", snap.ss_pp),
+                        };
+                        ui.add(egui::Label::new(RichText::new(sub).size(theme::small()).color(DIM)).truncate())
+                            .on_hover_text(&tip);
+                    }
+                });
             } else {
-                let stops = [ACCENT, Color32::from_rgb(0x7c, 0xb8, 0xff)];
                 // Visually reads: "[SS]  MAP PP" flush against the right edge
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), px(16.0)), Layout::right_to_left(Align::Center), |ui| {
+                    ui.multiply_opacity(pp_ease);
                     ui.spacing_mut().item_spacing.x = px(5.0);
                     ui.label(RichText::new("MAP PP").size(theme::small() * 0.88).color(DIM)).on_hover_text(&tip);
                     status_pill(ui, "SS", ACCENT, false).on_hover_text(&tip);
                 });
 
-                let pp_int = format!("{:.0}", snap.ss_pp);
+                let shown_pp = self.mini_anim.disp_pp.unwrap_or(snap.ss_pp);
+                let pp_int = format!("{shown_pp:.0}");
                 stylized_hero(
                     ui,
                     &pp_int,
@@ -947,15 +1175,18 @@ impl App {
                 )
                 .on_hover_text(&tip);
 
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!("98% {:.0} · 95% {:.0}", snap.pp_98, snap.pp_95))
-                            .size(theme::small())
-                            .color(DIM),
+                ui.scope(|ui| {
+                    ui.multiply_opacity(pp_ease);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("98% {:.0} · 95% {:.0}", snap.pp_98, snap.pp_95))
+                                .size(theme::small())
+                                .color(DIM),
+                        )
+                        .truncate(),
                     )
-                    .truncate(),
-                )
-                .on_hover_text(&tip);
+                    .on_hover_text(&tip);
+                });
             }
         });
     }
@@ -1074,6 +1305,30 @@ impl App {
         let copy_txt = analysis.as_ref().map(|a| crate::mainview::search_text(a));
         let active_pp = self.live_pp.as_ref().filter(|s| self.obs.path.as_ref() == Some(&s.path)).cloned();
 
+        // Advance Mini HUD transition animation (song select <-> live play <-> result screen)
+        let (_, eff_rate_now, _) = self.effective();
+        let live_strip_now: Option<(crate::watcher::LivePlay, bool, f64)> = if self.preview_rate.is_some() {
+            None
+        } else {
+            active_pp
+                .as_ref()
+                .and_then(|s| s.hits.as_ref())
+                .or(self.live_play.as_ref())
+                .map(|lp| {
+                    let is_mania = active_pp
+                        .as_ref()
+                        .map_or(analysis.as_ref().is_none_or(|a| a.std_report.is_none()), |s| s.is_mania);
+                    let rate = active_pp
+                        .as_ref()
+                        .map_or(analysis.as_ref().map_or(eff_rate_now, |a| a.rate), |s| s.rate);
+                    (lp.clone(), is_mania, rate)
+                })
+        };
+        let strip_ref = live_strip_now.as_ref().map(|(lp, m, r)| (lp, *m, *r));
+        self.mini_anim
+            .step(Instant::now(), active_pp.as_ref(), strip_ref, self.obs.path.as_ref());
+        let animating = self.mini_anim.is_animating(live_strip_now.is_some(), active_pp.as_ref());
+
         // Darken the card slightly more so big numbers and right-side text pop over bright map backgrounds.
         let mini_card_frame = egui::Frame::new()
             .fill(Color32::from_rgba_premultiplied(0x16, 0x05, 0x05, 232))
@@ -1133,18 +1388,8 @@ impl App {
                     });
                 });
 
-                // 3. Live gameplay telemetry bar (judgements, UR, ratio) during active play / results
-                let live_hits = if self.preview_rate.is_some() {
-                    None
-                } else {
-                    active_pp.as_ref().and_then(|s| s.hits.as_ref()).or(self.live_play.as_ref())
-                };
-                if let Some(lp) = live_hits {
-                    let is_mania = active_pp.as_ref().map_or(a.std_report.is_none(), |s| s.is_mania);
-                    let rate = active_pp.as_ref().map_or(a.rate, |s| s.rate);
-                    ui.add_space(px(1.0));
-                    render_live_strip(ui, lp, is_mania, rate);
-                }
+                // 3. Live gameplay telemetry bar (judgements, UR, ratio) with smooth expand/collapse animation
+                render_animated_live_strip(ui, &mut self.mini_anim, strip_ref);
 
                 // 4. Divider + Bottom info strip: Reform ISOR dan (text) · Length · LN % · LN dan (only if NOT reference)
                 ui.add_space(px(1.0));
@@ -1262,17 +1507,7 @@ impl App {
                     });
                 });
 
-                let live_hits = if self.preview_rate.is_some() {
-                    None
-                } else {
-                    active_pp.as_ref().and_then(|s| s.hits.as_ref()).or(self.live_play.as_ref())
-                };
-                if let Some(lp) = live_hits {
-                    let is_mania = active_pp.as_ref().map_or(true, |s| s.is_mania);
-                    let rate = active_pp.as_ref().map_or(eff_rate, |s| s.rate);
-                    ui.add_space(px(1.0));
-                    render_live_strip(ui, lp, is_mania, rate);
-                }
+                render_animated_live_strip(ui, &mut self.mini_anim, strip_ref);
 
                 ui.add_space(px(1.0));
                 let sep_rect = ui.allocate_exact_size(Vec2::new(ui.available_width(), px(1.0)), Sense::hover()).0;
@@ -1304,14 +1539,14 @@ impl App {
 
         // Measure the true unscaled height (card + outer CentralPanel margins) so `mini_scale`
         // automatically scales content down if needed and text never clips out of the window.
-        // Only shrink `mini_need_h` when the layout signature changes so shrinking `s` cannot
-        // unwrap a line and cause a wrap/unwrap oscillation.
+        // While animating, track height smoothly in both directions and keep repainting the Mini
+        // HUD viewport; once settled, only shrink when the layout signature changes to avoid oscillation.
         let s = theme::scale();
+        let mut need_repaint = animating;
         if s > 0.0 {
             use std::hash::{Hash, Hasher};
             let win = ui.ctx().input(|i| i.content_rect().size());
-            let has_live_strip = self.preview_rate.is_none()
-                && (active_pp.as_ref().is_some_and(|p| p.hits.is_some()) || self.live_play.is_some());
+            let has_live_strip = live_strip_now.is_some() || self.mini_anim.strip_t > 0.0;
             let mut h = std::collections::hash_map::DefaultHasher::new();
             self.obs.path.hash(&mut h);
             analysis.is_some().hash(&mut h);
@@ -1325,13 +1560,20 @@ impl App {
                 self.mini_layout_key = layout_key;
             }
             let measured = resp.response.rect.height() / s + 18.0;
-            if measured > 10.0
-                && (measured > self.mini_need_h + 1.5
-                    || (layout_changed && (measured - self.mini_need_h).abs() > 1.5))
-            {
+            let update_h = if animating {
+                measured > 10.0 && (measured - self.mini_need_h).abs() > 0.5
+            } else {
+                measured > 10.0
+                    && (measured > self.mini_need_h + 1.5
+                        || (layout_changed && (measured - self.mini_need_h).abs() > 1.5))
+            };
+            if update_h {
                 self.mini_need_h = measured;
-                ui.ctx().request_repaint_of(ui.ctx().viewport_id());
+                need_repaint = true;
             }
+        }
+        if need_repaint {
+            ui.ctx().request_repaint_of(ui.ctx().viewport_id());
         }
     }
 }
