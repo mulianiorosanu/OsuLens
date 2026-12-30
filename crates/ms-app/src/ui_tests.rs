@@ -1745,3 +1745,89 @@ fn copying_search_on_downloaded_web_target_card_works_via_click_and_context_menu
         Some("Camellia GHOST 4K Insane keys=4")
     );
 }
+
+#[test]
+fn mini_window_full_ln_japanese_stage_stays_single_line_and_unclipped() {
+    for (w, ht) in [(364., 184.), (571. / 1.1, 294. / 1.1), (270., 145.)] {
+        let ctx = egui::Context::default();
+        let mut a = app(prefs(), &ctx);
+        let path = PathBuf::from("chaoz_full_ln.osu");
+        let mut base = Arc::try_unwrap(mock_analysis_4k(path.clone(), "ln", 1000.0)).ok().unwrap();
+        base.title = "Chaoz Airflow".into();
+        base.version = "[FULL LN] Chaoz Airflow".into();
+        base.span = Some((0.0, 248_000.0));
+        if let Some(r) = base.dan_report.as_mut() {
+            if let Some(ri) = r.reform_isor.as_mut() {
+                ri.label = "6th Dan".into();
+                ri.sublevel = "Mid-Low".into();
+            }
+            if let Some(ln) = r.ln_course.as_mut() {
+                ln.stage_key = "Yuugure".into();
+                ln.label = "夕暮れ Yuugure".into();
+                ln.short = "夕暮".into();
+                ln.dp = 12.1;
+            }
+        }
+        a.obs.path = Some(path.clone());
+        a.shown = Some(Selected {
+            path: path.clone(),
+            rate: 1.0,
+            mods: String::new(),
+            result: Ok(Arc::new(base)),
+        });
+        a.live_pp = Some(crate::live_pp::LivePpSnapshot {
+            path,
+            rate: 1.0,
+            mods_bits: 0,
+            lazer: true,
+            is_mania: true,
+            stars: 5.26,
+            ss_pp: 319.0,
+            pp_98: 287.0,
+            pp_95: 238.0,
+            live_pp: None,
+            if_fc_pp: None,
+            live_acc: None,
+            in_play: false,
+            hits: None,
+        });
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(w, ht))
+            .allow_missing_glyphs()
+            .with_context_setup(crate::theme::apply)
+            .build_ui_state(
+                |ui, a: &mut App| {
+                    let size = ui.ctx().input(|i| i.content_rect().size());
+                    crate::theme::scaled(ui, a.mini_scale(size));
+                    let m = crate::theme::px(8.) as i8;
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().inner_margin(m))
+                        .show(ui, |ui| a.mini_ui(ui));
+                },
+                a,
+            );
+        h.run_steps(6);
+
+        let dan_r = h.get_by_label("6th Dan (Mid-Low)").rect();
+        let ln_r = h.get_by_label("LN Yuugure").rect();
+        assert!(
+            ln_r.right() <= w + 0.5 && ln_r.bottom() <= ht + 0.5,
+            "LN Yuugure clipped out of {w}×{ht} window: {ln_r:?}"
+        );
+        // At normal aspect ratios, the whole bottom strip fits cleanly on one line
+        if w >= 360.0 {
+            assert!(
+                (dan_r.top() - ln_r.top()).abs() <= 2.0,
+                "bottom strip should stay on one line at {w}×{ht}: dan={dan_r:?} ln={ln_r:?}"
+            );
+        }
+        // `mini_need_h` must stabilize without oscillating across subsequent frames
+        let stable_h = h.state().mini_need_h;
+        h.run_steps(4);
+        assert!(
+            (h.state().mini_need_h - stable_h).abs() <= 0.1,
+            "mini_need_h oscillated at {w}×{ht}: {stable_h} -> {}",
+            h.state().mini_need_h
+        );
+    }
+}

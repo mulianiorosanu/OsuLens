@@ -388,12 +388,15 @@ pub fn reform_isor_text(r: &ms_dan::DanReport) -> Option<(String, String)> {
 }
 
 /// Return the LN dan text ONLY when the map is routed as an LN map (i.e. NOT reference `(ref)`).
+/// Uses the concise ASCII stage name (`LN Yuugure`, `LN 8th Dan`) so it fits cleanly on one line
+/// in embedded bold Nunito, while preserving the full stage label in the hover tooltip.
 pub fn ln_dan_if_not_reference(r: &ms_dan::DanReport) -> Option<(String, String)> {
     if r.ln_route != "ln" {
         return None;
     }
     let e = r.ln_course.as_ref()?;
-    let text = format!("LN {}", e.label);
+    let display = if e.label.is_ascii() { e.label.as_str() } else { e.stage_key.as_str() };
+    let text = format!("LN {display}");
     let tip = format!(
         "LN Course: {} ({}, DP {:.2})",
         e.label, e.ln_family_label, e.dp
@@ -1150,59 +1153,69 @@ impl App {
                 ui.add_space(px(1.5));
 
                 let reform_tint = Color32::from_rgb(0x7c, 0xb8, 0xff);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(px(0.0), px(1.5));
-                    let mut first = true;
-                    let sep = |ui: &mut Ui, first: &mut bool| {
-                        if !*first {
-                            ui.label(RichText::new("  ·  ").size(theme::small()).color(DIM.gamma_multiply(0.75)));
-                        }
-                        *first = false;
-                    };
-
+                let mut items: Vec<(String, FontId, Color32, String)> = Vec::new();
+                if let Some(r) = &a.dan_report {
+                    if let Some((text, tip)) = reform_isor_text(r) {
+                        items.push((text, FontId::new(theme::body() * 0.94, FontFamily::Name("bold".into())), reform_tint, tip));
+                    }
+                } else if let Some(d7) = &a.dan_7k {
+                    items.push((
+                        format!("{} ({})", d7.label, d7.sublevel),
+                        FontId::new(theme::body() * 0.94, FontFamily::Name("bold".into())),
+                        PURPLE,
+                        format!("7K Dan Estimate: {} · {} (Tier {:.2})", d7.label, d7.sublevel, d7.dp),
+                    ));
+                }
+                if let Some((len_txt, len_tip)) = self.mini_length(a) {
+                    items.push((len_txt, FontId::proportional(theme::body() * 0.92), TEXT, len_tip));
+                }
+                if a.std_report.is_none() {
+                    let ln_pct = 100.0 * a.ln_notes / a.notes.max(1) as f64;
+                    items.push((
+                        format!("LN {ln_pct:.0}%"),
+                        FontId::proportional(theme::body() * 0.92),
+                        DIM,
+                        format!("{:.0} long notes of {} total notes", a.ln_notes, a.notes),
+                    ));
                     if let Some(r) = &a.dan_report {
-                        if let Some((text, tip)) = reform_isor_text(r) {
-                            sep(ui, &mut first);
-                            ui.label(
-                                RichText::new(text)
-                                    .font(FontId::new(theme::body() * 0.94, FontFamily::Name("bold".into())))
-                                    .color(reform_tint),
-                            )
-                            .on_hover_text(tip);
+                        if let Some((ln_txt, ln_tip)) = ln_dan_if_not_reference(r) {
+                            items.push((ln_txt, FontId::new(theme::body() * 0.94, FontFamily::Name("bold".into())), CONVERT, ln_tip));
                         }
-                    } else if let Some(d7) = &a.dan_7k {
-                        sep(ui, &mut first);
-                        ui.label(
-                            RichText::new(format!("{} ({})", d7.label, d7.sublevel))
-                                .font(FontId::new(theme::body() * 0.94, FontFamily::Name("bold".into())))
-                                .color(PURPLE),
-                        )
-                        .on_hover_text(format!("7K Dan Estimate: {} · {} (Tier {:.2})", d7.label, d7.sublevel, d7.dp));
                     }
+                }
 
-                    if let Some((len_txt, len_tip)) = self.mini_length(a) {
-                        sep(ui, &mut first);
-                        ui.label(RichText::new(len_txt).size(theme::body() * 0.92).color(TEXT))
-                            .on_hover_text(len_tip);
+                // Pack items into clean atomic rows so individual badges never split mid-label
+                // and separators never dangle at the end of a wrapped line.
+                let sep_font = FontId::proportional(theme::small());
+                let sep_col = DIM.gamma_multiply(0.75);
+                let sep_w = ui.fonts_mut(|f| f.layout_no_wrap(" · ".to_string(), sep_font.clone(), sep_col)).size().x;
+                let max_w = ui.available_width();
+                let mut rows: Vec<Vec<usize>> = Vec::new();
+                let mut cur_w = 0.0_f32;
+                for (i, (text, font, col, _)) in items.iter().enumerate() {
+                    let w = ui.fonts_mut(|f| f.layout_no_wrap(text.clone(), font.clone(), *col)).size().x;
+                    if let Some(row) = rows.last_mut().filter(|_| cur_w + sep_w + w <= max_w + 0.5) {
+                        row.push(i);
+                        cur_w += sep_w + w;
+                    } else {
+                        rows.push(vec![i]);
+                        cur_w = w;
                     }
-
-                    if a.std_report.is_none() {
-                        let ln_pct = 100.0 * a.ln_notes / a.notes.max(1) as f64;
-                        sep(ui, &mut first);
-                        ui.label(RichText::new(format!("LN {ln_pct:.0}%")).size(theme::body() * 0.92).color(DIM))
-                            .on_hover_text(format!("{:.0} long notes of {} total notes", a.ln_notes, a.notes));
-
-                        if let Some(r) = &a.dan_report {
-                            if let Some((ln_txt, ln_tip)) = ln_dan_if_not_reference(r) {
-                                sep(ui, &mut first);
-                                ui.label(
-                                    RichText::new(ln_txt)
-                                        .font(FontId::new(theme::body() * 0.94, FontFamily::Name("bold".into())))
-                                        .color(CONVERT),
-                                )
-                                .on_hover_text(ln_tip);
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = px(1.5);
+                    for row in rows {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            for (pos, idx) in row.into_iter().enumerate() {
+                                if pos > 0 {
+                                    ui.add(egui::Label::new(RichText::new(" · ").font(sep_font.clone()).color(sep_col)).extend());
+                                }
+                                let (text, font, col, tip) = &items[idx];
+                                ui.add(egui::Label::new(RichText::new(text).font(font.clone()).color(*col)).extend())
+                                    .on_hover_text(tip);
                             }
-                        }
+                        });
                     }
                 });
             } else if let Some(p) = &self.pending {
@@ -1291,12 +1304,33 @@ impl App {
 
         // Measure the true unscaled height (card + outer CentralPanel margins) so `mini_scale`
         // automatically scales content down if needed and text never clips out of the window.
+        // Only shrink `mini_need_h` when the layout signature changes so shrinking `s` cannot
+        // unwrap a line and cause a wrap/unwrap oscillation.
         let s = theme::scale();
         if s > 0.0 {
+            use std::hash::{Hash, Hasher};
+            let win = ui.ctx().input(|i| i.content_rect().size());
+            let has_live_strip = self.preview_rate.is_none()
+                && (active_pp.as_ref().is_some_and(|p| p.hits.is_some()) || self.live_play.is_some());
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            self.obs.path.hash(&mut h);
+            analysis.is_some().hash(&mut h);
+            self.pending.is_some().hash(&mut h);
+            has_live_strip.hash(&mut h);
+            self.live.is_some().hash(&mut h);
+            (win.x.round() as i32, win.y.round() as i32).hash(&mut h);
+            let layout_key = h.finish();
+            let layout_changed = layout_key != self.mini_layout_key;
+            if layout_changed {
+                self.mini_layout_key = layout_key;
+            }
             let measured = resp.response.rect.height() / s + 18.0;
-            if measured > 10.0 && (measured - self.mini_need_h).abs() > 1.5 {
+            if measured > 10.0
+                && (measured > self.mini_need_h + 1.5
+                    || (layout_changed && (measured - self.mini_need_h).abs() > 1.5))
+            {
                 self.mini_need_h = measured;
-                ui.ctx().request_repaint();
+                ui.ctx().request_repaint_of(ui.ctx().viewport_id());
             }
         }
     }

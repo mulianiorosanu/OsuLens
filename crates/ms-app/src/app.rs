@@ -185,6 +185,7 @@ pub struct App {
     pub recs_opened: Option<((f32, f32), Option<(f32, f32)>)>,
     pub mini_opened: Option<((f32, f32), Option<(f32, f32)>)>,
     pub mini_need_h: f32, // last measured unscaled height needed by the Mini HUD card + margins
+    pub mini_layout_key: u64, // layout signature to allow shrinking `mini_need_h` without wrap/unwrap oscillation
     pub open: Open,
     pub save_at: Option<Instant>,
     pub page: Option<std::path::PathBuf>, // where the overlay page went, in the player's own tosu
@@ -258,7 +259,7 @@ impl App {
             s, rx, list_open, mail, q, halt, play, busy, game, client_name: Arc::new(Mutex::new(client.clone())), viewer: Arc::default(), live_pp_worker: Arc::default(), backdrop, card_bgs, db,
             obs: Obs { note: "starting…".into(), ..Obs::default() }, shown: None, pending: None, generation: 0, requested: None, live: None, live_play: None, live_pp: None, card: None, card_note: None,
             views: MODES.into_iter().map(|m| (m, view())).collect(), stats: None, cleanup: Default::default(), stats_open: false, stats_wait: None, chips_open: HashSet::new(), revision: 0, selection_id: 0,
-            units, result: None, result_dan: None, status_text: String::new(), delivery: None, jobs: Vec::new(), blocker: None, foot: String::new(), recs_opened: None, mini_opened: None, mini_need_h: 0., open: Open::default(), save_at: None, page: None, tracking, debug,
+            units, result: None, result_dan: None, status_text: String::new(), delivery: None, jobs: Vec::new(), blocker: None, foot: String::new(), recs_opened: None, mini_opened: None, mini_need_h: 0., mini_layout_key: 0, open: Open::default(), save_at: None, page: None, tracking, debug,
             web: Default::default(), resized: None, extra: 0., extra_scale: 1., dan_card_h: 0., std_extra_h: 0., preview_rate: None, dan_filter: None, session_started: Instant::now(), session_plays: 0, session_best_ma: None, session_best_reform: None, show_ln_layer: false, show_jack_layer: false, last_timing: None, std_result: None, std_playlist: std_pl, std_history: crate::std_playlist::StdHistory::load(), game_mode_filter: GameModeFilter::Auto, clipboard: arboard::Clipboard::new().ok(),
             #[cfg(test)]
             last_copied: None,
