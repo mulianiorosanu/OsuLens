@@ -18,12 +18,13 @@ const ADJUST: &str = "osu.Game.Rulesets.Mania.Mods.ManiaModDifficultyAdjust";
 const NUMBER: &str = "osu.Framework.Bindables.BindableDouble";
 const NULLABLE: &str = "osu.Game.Rulesets.Mods.DifficultyBindable";
 const GAME_CLASS: &str = "osu.Desktop.OsuGameDesktop";
-const CLASSES: [&str; 38] = [GAME_CLASS, WIND_UP, WIND_DOWN, RANDOM, ADJUST, NUMBER, NULLABLE, "osu.Framework.Audio.Track.Track", "osu.Framework.Platform.Storage", "osu.Framework.Screens.ScreenStack", "osu.Framework.Timing.DecouplingFramedClock",
+const CLASSES: [&str; 39] = [GAME_CLASS, WIND_UP, WIND_DOWN, RANDOM, ADJUST, NUMBER, NULLABLE, "osu.Framework.Audio.Track.Track", "osu.Framework.Platform.Storage", "osu.Framework.Screens.ScreenStack", "osu.Framework.Timing.DecouplingFramedClock",
     "osu.Framework.Timing.FramedClock", "osu.Game.Beatmaps.BeatmapInfo", "osu.Game.Beatmaps.FramedBeatmapClock", "osu.Game.Beatmaps.WorkingBeatmapCache+BeatmapManagerWorkingBeatmap",
     "osu.Game.IO.WrappedStorage", "osu.Game.Models.RealmUser", "osu.Game.Online.API.APIAccess", "osu.Game.Online.API.LocalUserState", "osu.Game.Online.API.Requests.Responses.APIUser",
     "osu.Game.Online.Chat.ExternalLinkOpener", "osu.Game.OsuGame", "osu.Game.OsuGameBase", "osu.Game.Rulesets.Objects.HitObject", "osu.Game.Rulesets.RulesetInfo",
     "osu.Game.Rulesets.Scoring.HitEvent", "osu.Game.Rulesets.Scoring.HitWindows", "osu.Game.Rulesets.Scoring.ScoreProcessor", "osu.Game.Scoring.ScoreInfo", "osu.Game.Screens.Edit.Editor",
     "osu.Game.Screens.OsuScreen", "osu.Game.Screens.Play.Player", "osu.Game.Screens.Play.PlayerLoader", "osu.Game.Screens.Play.SubmittingPlayer", "osu.Game.Screens.Ranking.SoloResultsScreen",
+    "osu.Game.Screens.RankingV2.SoloResultsScreenV2",
     "osu.Game.Screens.Select.SoloSongSelect", "osu.Game.Screens.SelectV2.SoloSongSelect", "osu.Game.Screens.Select.SongSelect"];
 
 /// mania's mods in the game's category order. The game's lists hold them by type, so position gives the acronym.
@@ -351,19 +352,42 @@ impl Lazer {
         if self.read_hit_event_range(items, 0, size, &mut out) { out } else { Vec::new() }
     }
 
-    fn results(&mut self, screen: u64) -> Option<Value> {
-        let info = self.p.ptr(self.at(screen, "osu.Game.Screens.Ranking.SoloResultsScreen", "SelectedScore")? + 0x20)?;
+    fn is_results_v2(&self, game: u64, screen: u64) -> bool {
+        const GAME: &str = "osu.Game.OsuGameBase";
+        const V2: &str = "osu.Game.Screens.RankingV2.SoloResultsScreenV2";
+        self.same(screen, V2, "<colours>k__BackingField", game, GAME, "<Colours>k__BackingField")
+            && self.same(screen, V2, "<difficultyCache>k__BackingField", game, GAME, "difficultyCache")
+    }
+
+    fn results(&mut self, game: u64, screen: u64) -> Option<Value> {
+        let bind = if self.is_results_v2(game, screen) {
+            self.at(screen, "osu.Game.Screens.RankingV2.SoloResultsScreenV2", "score")?
+        } else {
+            self.at(screen, "osu.Game.Screens.Ranking.SoloResultsScreen", "SelectedScore")?
+        };
+        let info = self.p.ptr(bind + 0x20)?;
+        if info == 0 {
+            return None;
+        }
         let (class, date) = ("osu.Game.Scoring.ScoreInfo", self.off("osu.Game.Scoring.ScoreInfo", "<Date>k__BackingField")?);
         let date = crate::net_date(self.p.i32(info + date + 0xc)?, self.p.i32(info + date + 8)?)?;
         let user = self.at(info, class, "<RealmUser>k__BackingField")?;
         let ruleset = self.at(info, class, "<Ruleset>k__BackingField")?;
         let mode = self.p.i32(ruleset + self.off("osu.Game.Rulesets.RulesetInfo", "<OnlineID>k__BackingField")?)?;
+        let mode_name = match mode {
+            0 => "osu",
+            3 => "mania",
+            _ => "",
+        };
         let accuracy = self.p.f64(info + self.off(class, "<Accuracy>k__BackingField")?)? * 100.;
+        if !(0..=3).contains(&mode) || !accuracy.is_finite() || !(0.0..=100.0).contains(&accuracy) {
+            return None;
+        }
         let mods = self.score_mods(info)?;
         let silver = mods["array"].as_array().is_some_and(|a| a.iter().any(|m| matches!(m["acronym"].as_str(), Some("HD" | "FL"))));
         let ev_list = self.at(info, class, "<HitEvents>k__BackingField").or_else(|| self.at(info, class, "hitEvents")).unwrap_or(0);
         let hit_errors = self.read_hit_errors_once(ev_list);
-        Some(json!({"playerName": self.p.string(self.at(user, "osu.Game.Models.RealmUser", "<Username>k__BackingField")?)?, "mode": {"number": mode, "name": if mode == 3 { "mania" } else { "" }},
+        Some(json!({"playerName": self.p.string(self.at(user, "osu.Game.Models.RealmUser", "<Username>k__BackingField")?)?, "mode": {"number": mode, "name": mode_name},
                     "score": self.p.i64(info + self.off(class, "<TotalScore>k__BackingField")?)?, "accuracy": accuracy, "hits": self.hits(info)?, "hitErrors": hit_errors, "mods": mods,
                     "maxCombo": self.p.i32(info + self.off(class, "<MaxCombo>k__BackingField")?)?, "rank": crate::grade(accuracy, silver), "createdAt": date}))
     }
@@ -389,7 +413,7 @@ impl Lazer {
         if player || loader {
             return ("play", player);
         }
-        if api("osu.Game.Screens.Ranking.SoloResultsScreen") && logo {
+        if (api("osu.Game.Screens.Ranking.SoloResultsScreen") || self.is_results_v2(game, screen)) && logo {
             return ("resultScreen", false);
         }
         let select = ["osu.Game.Screens.Select.SoloSongSelect", "osu.Game.Screens.SelectV2.SoloSongSelect", "osu.Game.Screens.Select.SongSelect"].into_iter().find(|c| self.o.contains_key(c));
@@ -462,7 +486,7 @@ impl Lazer {
             self.hit_errors.clear();
         }
         if state == "resultScreen" {
-            seen.results = self.results(screen).unwrap_or(Value::Null);
+            seen.results = self.results(game, screen).unwrap_or(Value::Null);
             seen.profile = self.user(game).unwrap_or_default();
         }
         Some(seen)
